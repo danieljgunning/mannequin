@@ -209,8 +209,8 @@ export class Tattoos {
     const it = this.items.get(id);
     if (!it) return;
     this.group.remove(it.mesh);
-    // Position and normal belong to the body, so detach before disposing.
-    it.mesh.geometry.deleteAttribute('position'); it.mesh.geometry.deleteAttribute('normal');
+    // These belong to the body, so detach before disposing.
+    for (const k of ['position', 'normal', 'aTuck']) it.mesh.geometry.deleteAttribute(k);
     it.mesh.geometry.dispose(); it.mesh.material.map.dispose(); it.mesh.material.dispose();
     this.items.delete(id);
     if (this.selected === id) this.select(null);

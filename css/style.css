@@ -75,13 +75,13 @@ header > * { pointer-events: auto; }
 .tape input { --thumb: 3px; grid-column: 1 / -1; appearance: none; width: 100%; height: 30px; margin: 0; background: none; cursor: ew-resize; touch-action: pan-y; }
 .tape input::-webkit-slider-runnable-track { height: 22px; background: var(--ruler); }
 .tape input::-moz-range-track { height: 22px; background: var(--ruler); }
-.tape {
+.tape input {
+  --rest-at: calc(var(--rest, .5) * 100%);
   --ruler:
-    linear-gradient(var(--soft), var(--soft)) calc(var(--rest-at, 50%)) 100% / 1px 14px no-repeat,
+    linear-gradient(var(--soft), var(--soft)) var(--rest-at) 100% / 1px 14px no-repeat,
     repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 1px calc((100% - 1px) / 8)) 0 100% / 100% 10px no-repeat,
     repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 1px calc((100% - 1px) / 40)) 0 100% / 100% 5px no-repeat;
 }
-.tape input { --rest-at: calc(var(--rest, .5) * 100%); }
 .tape input::-webkit-slider-thumb { appearance: none; width: var(--thumb); height: 22px; background: var(--ink); border: 0; border-radius: 0; transition: transform .12s; transform-origin: bottom; }
 .tape input::-moz-range-thumb { width: var(--thumb); height: 22px; background: var(--ink); border: 0; border-radius: 0; }
 .tape:hover .name, .tape:focus-within .name { color: var(--ink); }

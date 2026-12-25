@@ -274,7 +274,7 @@ function place() {
     if (!c.g) continue;
     const r = c.el.getBoundingClientRect();
     if (c.slot) {
-      const worn = wardrobe.worn[c.slot];
+      const worn = look.clothes[c.slot] && wardrobe.worn[c.slot]; // one may be on its way off
       if (!worn) { c.g.style.display = 'none'; continue; }
       // Meet the cloth on whichever edge faces the panel just now.
       const x = worn.x, e = stage.camera.matrixWorld.elements, a = stage.turntable.rotation.y, rx = e[0] * Math.cos(a) - e[2] * Math.sin(a), rz = e[0] * Math.sin(a) + e[2] * Math.cos(a);
