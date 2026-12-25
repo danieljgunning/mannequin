@@ -125,7 +125,7 @@ const words = { text: '', font: Object.keys(LETTERING)[0] };
 const current = () => look.tattoos.find((t) => t.id === selected);
 
 /** Rest-pose spots found from the joints, for placing without a pointer. */
-const SPOTS = { Chest: ['spine-1', 0.07, 0.02, 1], Back: ['spine-1', 0, 0.02, -1], 'Upper arm': ['l-shoulder', 0.075, -0.1, 0.4, 'l-elbow'], Forearm: ['l-elbow', 0.05, -0.05, 0.5, 'l-hand'], Stomach: ['spine-4', 0.06, -0.02, 1], Thigh: ['l-upper-leg', 0.05, -0.2, 1], Calf: ['l-knee', 0.05, -0.14, -0.4], Neck: ['neck', 0.05, 0.03, 0.3] };
+const SPOTS = { Chest: ['spine-1', 0.07, 0.07, 1], Back: ['spine-1', 0, 0.02, -1], 'Upper arm': ['l-shoulder', 0.075, -0.1, 0.4, 'l-elbow'], Forearm: ['l-elbow', 0.05, -0.05, 0.5, 'l-hand'], Stomach: ['spine-4', 0.06, 0.09, 1], Thigh: ['l-upper-leg', 0.05, -0.2, 1], Calf: ['l-knee', 0.05, -0.14, -0.4], Neck: ['neck', 0.05, 0.03, 0.3] };
 function spot(name) {
   const [j, x, y, z] = SPOTS[name], J = restJoints[j];
   return tattoos.man.rest.slice(tattoos.nearest([J[0] + x, J[1] + y, J[2] + z * 0.12]) * 3).slice(0, 3);
