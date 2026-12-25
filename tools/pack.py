@@ -23,7 +23,7 @@ def light(P, arm, quads, joints, lower):
     return s + (1 - s) * calm
 
 
-def write(bodies, lights, shapes, arm, quads, joints, out=OUT):
+def write(bodies, lights, shapes, arm, quads, joints, bones, creases, out=OUT):
     """Bodies and shapes hold the mesh first and then one point per joint, in metres."""
     blob, header = bytearray(), {"vertices": len(arm), "joints": list(joints), "quads": len(quads), "shapes": []}
 
@@ -44,6 +44,14 @@ def write(bodies, lights, shapes, arm, quads, joints, out=OUT):
     for g, s in lights.items():
         header[f"shade-{g}"] = add(np.round(s * 255).astype("u1"))
     header["fine"] = len(lights["male"])
+    names, which, share = bones  # what the page poses with
+    header["bones"], header["follows"], header["share"] = names, add(which), add(share)
+    # The crease under her seat: how far below it each point near it is, and how clear it is there. First as she stands, then
+    # what each shape changes.
+    base = creases["base"]
+    more = {"male": -base * [0, 1], **{n: c - base for n, c in creases.items() if n != "base"}}
+    ids = np.where(np.any([np.abs(c - base[0]).max(1) > 1e-6 for c in creases.values()], axis=0))[0]
+    header["crease"] = {"count": len(ids), "ids": add(ids.astype("<u2")), "far": float(base[:, 0].max()), "base": add(base[ids].astype("<f4")), "shapes": {n: add(d[ids].astype("<f4")) for n, d in more.items()}}
     head = json.dumps(header, separators=(",", ":")).encode()
     head += b" " * (-len(head) % 4)
     out.parent.mkdir(exist_ok=True)

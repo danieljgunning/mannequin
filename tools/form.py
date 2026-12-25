@@ -6,9 +6,10 @@ recipe keeps the figure's proportions. Measurements are cm on someone 172 cm tal
 import numpy as np
 
 from finish import Finish
+from flesh import FAR, Flesh
 from gauge import Gauge
 from library import JOINTS
-from sculpt import normals_of
+from sculpt import normals_of, refine
 from stance import Stance
 
 RACES = ("african", "asian", "caucasian")
@@ -37,15 +38,38 @@ FIGURES = {
     "female": {
         "from": {
             build("female", "average", "min"): 0.5, build("female", "max", "average"): 0.15,
-            "bodyshapes/bodyshapes-elvs-fem-neat-hourglass": 0.4, cup("average", "max"): 1.15,
+            "bodyshapes/bodyshapes-elvs-fem-neat-hourglass": 0.4,
+            cup("min", "max"): 1,  # her bust is laid on afterwards
+            "thigh|" + build("female", "average", "max"): 0.26, "hips|" + build("female", "average", "max"): 0.08,
             "measure/measure-neck-height-incr": 0.2, "head/head-oval": 0.5, "chin/chin-prominent-decr": 0.3,
-            "armslegs/*-upperleg-fat-incr": 0.12,
+            "armslegs/*-upperleg-fat-incr": 0.2,
         },
-        "aim": {"bust": 88.5, "waist": 62, "ankle": 19.5, "neck": 29.5, "upper arm": 24, "crotch": 81.5, "shoulders": 31.8, "calf": 33.8},
+        "aim": {"waist": 63, "ankle": 19.5, "neck": 29.5, "upper arm": 24, "crotch": 81.5, "shoulders": 31.8, "calf": 33.8},
         "stance": dict(legs=(5.0, 9.4, 7.8), foot=8, neck=6),
-        "crisp": dict(neck=1.3, trunk=0.5, limbs=0.2),
+        "crisp": dict(neck=0.0, trunk=0.5, limbs=0.2),
         "head": dict(taut=0.6, full=0.06),
-        "bones": dict(collar=0.09, hollow=0.095, notch=0.07, cord=0.045),
+        # The bust and the seat (flesh.py): how high each stands, its reach each way, how softly it runs out each way
+        # (0 is a crease, 1 a long slope), how it turns outwards and dips, and how far its weight lets it down.
+        # Under the seat: `full down` rounds it into the fold, `gather` draws the mesh in there, `keep` holds the fold sharp, and
+        # `swell` is how far the thigh rounds out from the same line.
+        "bust": dict(
+            at=(0.67, 3.73), reach=(1.1, 1.15, 1.3, 1.1),
+            small={"height": 0.32, "in": 0.66, "out": 0.76, "up": 0.95, "down": 0.66, "soft in": 0.5, "soft out": 0.9, "soft up": 1.2, "soft down": 0.6, "full": 1.05, "full in": 0.95, "turn": 18, "dip": 0, "sag": 0.05, "meet": 0.48, "touch": 0.24, "peak": 0.22, "rise": 0.0},
+            middle={"height": 0.60, "in": 0.82, "out": 0.86, "up": 1.08, "down": 0.74, "soft in": 0.1, "soft out": 0.7, "soft up": 1.2, "soft down": 0.32, "full": 1.05, "full in": 0.85, "turn": 22, "dip": 2, "sag": 0.14, "meet": 0.8, "touch": 0.6, "peak": 0.46, "rise": 0.0},
+            large={"height": 0.84, "in": 0.96, "out": 0.96, "up": 1.18, "down": 0.82, "soft in": 0.0, "soft out": 0.7, "soft up": 1.2, "soft down": 0.2, "full": 1.05, "full in": 0.75, "turn": 26, "dip": 4, "sag": 0.25, "meet": 0.8, "touch": 0.78, "peak": 0.62, "rise": 0.0},
+        ),
+        "seat": dict(
+            at=(0.62, 0.27), reach=(1.0, 1.15, 2.0, 1.89), gap=0,
+            small={"height": 0.4, "in": 0.89, "out": 1.1, "up": 1.52, "down": 1.418, "soft in": 0.0, "soft out": 0.45, "soft up": 3.2, "soft down": 0.0, "full": 2.2, "full in": 0.55, "meet": 0.35, "turn": 14, "dip": 0, "sag": 0.12, "rise": 0.0, "part": 0.08, "square": 0.1, "square in": -0.06, "line": 0.35, "full down": 1.65, "gather": 0.5, "swell": 0.063, "keep": 0.9},
+            middle={"height": 0.59, "in": 0.93, "out": 1.17, "up": 1.62, "down": 1.547, "soft in": 0.0, "soft out": 0.41, "soft up": 3.2, "soft down": 0.0, "full": 2.2, "full in": 0.55, "meet": 0.35, "turn": 14, "dip": 0, "sag": 0.2, "rise": 0.0, "part": 0.12, "square": 0.1, "square in": -0.06, "line": 0.8, "full down": 1.65, "gather": 0.5, "swell": 0.112, "keep": 0.9},
+            large={"height": 0.75, "in": 0.97, "out": 1.25, "up": 1.7, "down": 1.612, "soft in": 0.0, "soft out": 0.36, "soft up": 3.2, "soft down": 0, "full": 2.2, "full in": 0.55, "meet": 0.35, "turn": 14, "dip": 0, "sag": 0.28, "rise": 0.0, "part": 0.16, "square": 0.1, "square in": -0.06, "line": 1.0, "full down": 1.65, "gather": 0.5, "swell": 0.14, "keep": 0.9},
+        ),
+        # The outline from behind: (height, how far out), rounding out to just above the fold and tapering into the thigh.
+        "line": dict(
+            outer=((1.5, 0), (1.1, -0.05), (0.7, -0.05), (0.3, 0), (0.0, 0.05), (-0.35, 0.07), (-0.6, 0.05), (-0.9, 0.0), (-1.2, -0.07), (-1.6, -0.15), (-2.2, -0.16), (-3.0, -0.08), (-3.9, 0)),
+            inner=((-0.35, 0), (-0.6, -0.08), (-1.2, -0.11), (-2.2, -0.11), (-3.0, -0.06), (-3.9, 0)),
+        ),
+        "bones": dict(collar=0.03, hollow=0.02, notch=0.025, cord=0.0),
     },
     "male": {
         "from": {
@@ -78,16 +102,14 @@ SLIDERS = {
         "shoulders": (({TAPE + "shoulder-dist-decr": 1, ARM + "shoulder-muscle-decr": 0.3}, "shoulders", 29.2),
                       ({TAPE + "shoulder-dist-incr": 1, ARM + "shoulder-muscle-incr": 0.35, BODY + "vshape-incr": 0.2}, "shoulders", 35)),
         "ribs": (({TAPE + "underbust-circ-decr": 1}, "ribs", 59.5), ({TAPE + "underbust-circ-incr": 1}, "ribs", 70)),
-        "waist": (({TAPE + "waist-circ-decr": 1}, "waist", 56.5), ({TAPE + "waist-circ-incr": 1, BODY + "scale-horiz-incr": 0.1}, "waist", 73)),
-        "belly": (({"stomach/stomach-tone-incr": 1, "stomach/stomach-pregnant-decr": 0.5, TAPE + "waist-circ-decr": 0.35}, "belly", 78),
-                  ({**only("belly", "female", full=1.0), "stomach/stomach-tone-decr": 0.5, "stomach/stomach-pregnant-incr": 0.08}, "belly", 91)),
-        "hips": (({TAPE + "hips-circ-decr": 0.6, "hip/hip-scale-horiz-decr": 0.6, **only("hips", "female", slim=0.6)}, "hips", 88.5),
-                 ({TAPE + "hips-circ-incr": 0.4, "hip/hip-scale-horiz-incr": 0.5, **only("hips", "female", full=0.8)}, "hips", 106)),
-        "seat": (({"buttocks/buttocks-volume-decr": 1}, "seat", 19.2), ({"buttocks/buttocks-volume-incr": 1}, "seat", 23.3)),
-        "bust": (({cup("average", "max"): -1.15, cup("min", "max"): 1}, "bust", 81), ({cup("max", "average"): 0.6, cup("average", "max"): -0.3}, "bust", 95)),
+        "waist": (({TAPE + "waist-circ-decr": 1}, "waist", 57.5), ({TAPE + "waist-circ-incr": 1, BODY + "scale-horiz-incr": 0.1}, "waist", 74)),
+        "belly": (({"stomach/stomach-tone-incr": 1, "stomach/stomach-pregnant-decr": 0.5, TAPE + "waist-circ-decr": 0.35}, "belly", 82),
+                  ({**only("belly", "female", full=1.0), "stomach/stomach-tone-decr": 0.5, "stomach/stomach-pregnant-incr": 0.08}, "belly", 95)),
+        "hips": (({TAPE + "hips-circ-decr": 0.6, "hip/hip-scale-horiz-decr": 0.6, **only("hips", "female", slim=0.6)}, "hips", 94),
+                 ({TAPE + "hips-circ-incr": 0.4, "hip/hip-scale-horiz-incr": 0.5, **only("hips", "female", full=0.8)}, "hips", 109)),
         "neck": (({TAPE + "neck-circ-decr": 1}, "neck", 27.4), ({TAPE + "neck-circ-incr": 1}, "neck", 33.5)),
         "arms": ((only("arm", "female", slim=0.5, thin=0.5), "upper arm", 20.8), ({**only("arm", "female", full=1, strong=0.3), ARM + "shoulder-muscle-incr": 0.15}, "upper arm", 30.5)),
-        "thighs": ((only("thigh", "female", slim=0.7, thin=0.3), "thigh", 46), (only("thigh", "female", full=1, strong=0.1), "thigh", 60)),
+        "thighs": ((only("thigh", "female", slim=0.7, thin=0.3), "thigh", 50), (only("thigh", "female", full=1, strong=0.1), "thigh", 64)),
         "calves": ((only("calf", "female", slim=0.6, thin=0.4), "calf", 30), (only("calf", "female", full=0.8, strong=0.4, slim=-0.5), "calf", 36.6)),
     },
     "male": {
@@ -113,21 +135,22 @@ LENGTHS = {
     "reach": (({TAPE + "upperarm-length-decr": 1, TAPE + "lowerarm-length-decr": 1}, "arm length", -3.6), ({TAPE + "upperarm-length-incr": 1, TAPE + "lowerarm-length-incr": 1}, "arm length", 3.8)),
 }
 # The weight and muscle sliders: which of the library's builds each corner is made of, in place of the figure's own.
-# The last number brings the collarbones and hollows out on a lean body, and buries them on a full one.
+# The number after brings the collarbones and hollows out on a lean body, and buries them on a full one. For her, the sizes
+# of the bust and the seat come last.
 def builds(g, *parts):
     return {build(g, m, w): k for m, w, k in parts}
 
 
 CORNERS = {
     "female": {
-        "min-average": (builds("female", ("min", "min", 0.18), ("average", "min", 0.28)), -0.1),
-        "max-average": ({**builds("female", ("max", "average", 0.75), ("max", "min", 0.15), ("average", "min", 0.2)), ARM + "muscle-incr": 0.35, ARM + "shoulder-muscle-incr": 0.35, LEG + "muscle-incr": 0.3, SHIN + "muscle-incr": 0.25}, 0.1),
-        "average-min": ({**builds("female", ("average", "min", 0.95), ("max", "average", 0.1)), cup("min", "average"): 0.2}, 0.3),
-        "average-max": ({**builds("female", ("average", "max", 1.05)), cup("max", "average"): 0.4}, -0.8),
-        "min-min": ({**builds("female", ("min", "min", 0.28), ("average", "min", 0.72)), cup("min", "average"): 0.25}, 0.25),
-        "max-min": ({**builds("female", ("max", "min", 0.85), ("average", "min", 0.3)), cup("min", "average"): 0.15, ARM + "muscle-incr": 0.25, ARM + "shoulder-muscle-incr": 0.25}, 0.4),
-        "min-max": ({**builds("female", ("average", "max", 0.6), ("min", "max", 0.32)), cup("max", "average"): 0.3}, -0.9),
-        "max-max": ({**builds("female", ("average", "max", 0.45), ("max", "max", 0.45), ("max", "average", 0.2)), cup("max", "average"): 0.3}, -0.7),
+        "min-average": (builds("female", ("min", "min", 0.18), ("average", "min", 0.28)), -0.1, (0, -0.1)),
+        "max-average": ({**builds("female", ("max", "average", 0.75), ("max", "min", 0.15), ("average", "min", 0.2)), ARM + "muscle-incr": 0.35, ARM + "shoulder-muscle-incr": 0.35, LEG + "muscle-incr": 0.3, SHIN + "muscle-incr": 0.25}, 0.1, (-0.15, 0.1)),
+        "average-min": ({**builds("female", ("average", "min", 0.95), ("max", "average", 0.1))}, 0.3, (-0.55, -0.45)),
+        "average-max": ({**builds("female", ("average", "max", 1.05))}, -0.8, (0.45, 0.4)),
+        "min-min": ({**builds("female", ("min", "min", 0.28), ("average", "min", 0.72))}, 0.25, (-0.6, -0.6)),
+        "max-min": ({**builds("female", ("max", "min", 0.85), ("average", "min", 0.3)), ARM + "muscle-incr": 0.25, ARM + "shoulder-muscle-incr": 0.25}, 0.4, (-0.6, -0.3)),
+        "min-max": ({**builds("female", ("average", "max", 0.6), ("min", "max", 0.32))}, -0.9, (0.4, 0.3)),
+        "max-max": ({**builds("female", ("average", "max", 0.45), ("max", "max", 0.45), ("max", "average", 0.2))}, -0.7, (0.3, 0.4)),
     },
     "male": {
         "min-average": (builds("male", ("min", "average", 0.4), ("min", "min", 0.25), ("average", "min", 0.2)), -0.2),
@@ -165,6 +188,7 @@ def areas(lib):
         "calf": ramp(y, ankle + 0.1, ankle + 1.3) * (1 - ramp(y, knee - 1.0, knee + 0.5)),
         "arm": ramp(along, -0.05, 0.25) * (1 - ramp(along, 0.8, 1.0)) * (y > hip) * ramp(x, shoulder[0] - 0.2, shoulder[0] + 0.4),
         "belly": ramp(y, hip - 0.5, hip + 0.7) * (1 - ramp(y, hip + 2.0, hip + 3.6)) * (0.35 + 0.65 * ramp(z, -0.6, 0.5)) * trunk,
+        "rear": ramp(y, hip - 1.3, hip - 0.7) * (1 - ramp(y, hip + 0.5, hip + 1.6)) * (1 - ramp(z, -0.7, 0.1)) * (1 - ramp(x, 1.0, 1.7)),
         "hips": ramp(y, knee + 0.8, hip - 0.2) * (1 - ramp(y, hip + 0.8, hip + 2.2)) * trunk,
     }
 
@@ -177,11 +201,45 @@ class Maker:
         race = lib.verts + lib.mix({f"macrodetails/{r}-{g}-young": 1 / 3 for r in RACES})
         self.stance = Stance(lib, race, **self.spec["stance"])
         self.gauge = Gauge(lib, self.stance.arm())
-        self.raw = race + lib.mix(self.spec["from"])
+        self.raw = self.lined(race + self.mix(self.spec["from"]))
+        self.flesh = {n: Flesh(lib, self.raw, self.stance.arm().max(1), k["at"], k["reach"], back=n == "seat", gap=k.get("gap", 0.05), sizes=k) for n, k in self.spec.items() if n in ("bust", "seat")}
         self.turns = self.settle(self.raw, self.spec["aim"])
         self.raw = self.raw + self.turned(self.turns)
         self.sharp = self.edge()
-        self.finish = Finish(lib, self.relief(), **self.spec["head"])
+        self.smooth = refine(lib.quads, len(lib.used))
+        self.finish = Finish(lib, self.relief(), **self.spec["head"], flesh=bool(self.flesh))
+
+    def lined(self, P):
+        """With the outline of the hips and thighs drawn as the recipe says: how far each height moves out, at the outside
+        and at the inside of the leg. Across the leg between them it is some of both."""
+        if "line" not in self.spec:
+            return P
+        P, u = P.copy(), np.array(self.lib.used)
+        x, y, arm = np.abs(P[u, 0]), P[u, 1], self.stance.arm().max(1)[u]
+        outer, inner = (np.interp(y, *np.array(sorted(self.spec["line"][k])).T) for k in ("outer", "inner"))
+        body = arm < 0.02
+        levels = np.arange(-7, 3, 0.25)
+        edge = lambda pick: np.interp(y, levels, [pick(x[body & (np.abs(y - l) < 0.3)]) for l in levels])
+        near, far = edge(np.min), edge(np.max)
+        t = np.clip((x - near) / (far - near), 0, 1)
+        t = t * t * (3 - 2 * t)
+        move = (outer * t + inner * (1 - t)) * (1 - np.clip(arm / 0.02, 0, 1))
+        P[u, 0] = np.sign(P[u, 0]) * np.maximum(x + move, np.minimum(x, 0.03))
+        return P
+
+    def outward(self, P):
+        u, q = np.array(self.lib.used), self.lib.quads.astype(int)
+        N = np.zeros_like(P)
+        N[u] = normals_of(P[u], np.vstack([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]))
+        return N
+
+    def round(self, P, bust=0, seat=0):
+        """With her bust and seat laid on, each of a size from -1 to 1."""
+        for n, k in (("seat", seat), ("bust", bust)):
+            if n in self.flesh:
+                P = self.flesh[n](P, k)
+        self.laid = P
+        return P
 
     def mix(self, recipe):
         """Like the library's own, and `area|shape` is that shape in one area only."""
@@ -199,7 +257,7 @@ class Maker:
         """How far to turn each knob for the figure to measure what it should."""
         names, x = list(aim), np.zeros(len(aim))
         at = lambda x: P + (self.turned(dict(zip(names, x))) if np.any(x) else 0)
-        read = lambda x: np.array([self.gauge(at(x), names)[n] for n in names])
+        read = lambda x: np.array([self.gauge(self.round(at(x)), names)[n] for n in names])
         for _ in range(4):
             now = read(x)
             J = np.stack([(read(x + d) - now) / 0.1 for d in 0.1 * np.eye(len(x))], 1)
@@ -218,6 +276,9 @@ class Maker:
         body = (neck * k["neck"] + trunk * k["trunk"] + limbs * k["limbs"])
         # The other way in the small of the back, where the library has a crease.
         crease = np.exp(-(x / 0.45) ** 2 - ((y - 0.8) / 0.6) ** 2) * (z < 0)
+        if self.g == "female":  # nothing to sharpen on the bust and seat
+            bust, seat = np.exp(-((np.abs(x) - 0.75) ** 2 + (y - 3.8) ** 2) / 0.8) * (z > 0), np.exp(-((y + 0.1) / 1.0) ** 4) * (z < 0.2)
+            body = body * (1 - np.maximum(bust, seat))
         return body * (1 - arm) * (1 - crease) - 0.95 * crease + k["limbs"] * arm * ramp(-np.abs(x), -6.2, -5.4)
 
     def crisp(self, f):
@@ -230,10 +291,9 @@ class Maker:
 
     def relief(self):
         """The sharpened figure, with the collarbones, the hollows round them and the cords of the neck brought out."""
-        P, u, q = self.crisp(self.raw), np.array(self.lib.used), self.lib.quads.astype(int)
+        P = self.plain = self.round(self.crisp(self.raw))
         J = {j: P[i].mean(0) for j, i in zip(JOINTS, self.lib.joint_ids)}
-        N = np.zeros_like(P)
-        N[u] = normals_of(P[u], np.vstack([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]))
+        N = self.outward(P)
         x, y, z = np.abs(P[:, 0]), P[:, 1], P[:, 2]
         k, inner, outer = self.spec["bones"], J["l-clavicle"], J["l-shoulder"]
         bump = lambda d, wide: np.exp(-(d / wide) ** 2)
@@ -255,15 +315,42 @@ class Maker:
     def body(self):
         return self.lib.pack(self.stance(self.finish(self.relief(), True))) * 0.1
 
-    def change(self, d, bones=0):
+    def crease(self):
+        """The crease under the seat as it was last laid: how far below it each point is, and how clear it is there. It runs
+        where the seat ends and the thigh begins, so it is looked for on the skin itself: the deepest place, column by column."""
+        if "seat" not in self.flesh:
+            return None
+        seat, used = self.flesh["seat"], np.array(self.lib.used)
+        near = used[(np.abs(self.laid[used, 0]) < 1.9) & (np.abs(self.laid[used, 1] - seat.at[1] + 1.6) < 1.0)]
+        L = np.zeros((len(self.lib.verts), 2))
+        L[:, 0] = FAR
+        L[seat.place] = seat.line
+        fine = self.smooth(self.laid[used])
+        fine = fine[(fine[:, 2] < seat.axis[2] - 0.2) & (fine[:, 0] > 0.15) & (fine[:, 0] < 1.7)]
+        clear = L[used, 1] > 0.02
+        ys, found = np.arange(-0.35, 0.36, 0.02), []
+        for x in np.arange(0.35, 1.36, 0.1):
+            of = used[clear & (np.abs(self.laid[used, 0] - x) < 0.15) & (np.abs(L[used, 0]) < 0.3)]
+            if len(of) < 2:
+                continue
+            about = np.mean(self.laid[of, 1] + L[of, 0])
+            level = lambda y: np.array([(w := np.exp(-((fine[:, 1] - v) / 0.05) ** 2 - ((fine[:, 0] - x) / 0.08) ** 2)) @ fine[:, 2] / w.sum() for v in y])
+            deep = level(about + ys) - (level(about + ys + 0.2) + level(about + ys - 0.2)) / 2
+            found.append((x, about + ys[deep.argmax()], max(deep.max(), 0.01)))
+        x, y, w = np.array(found).T
+        run = np.polynomial.Polynomial.fit(x, y, 3, w=w, domain=[0, 1.7], window=[0, 1.7])
+        L[near, 0] = np.clip(run(np.clip(np.abs(self.laid[near, 0]), 0.3, 1.4)) - self.laid[near, 1], -FAR, FAR)
+        return self.lib.pack(L)[:len(used)] * [0.1, 1]
+
+    def change(self, d, bones=0, **size):
         """What a change to the raw figure does to the finished one."""
-        return self.lib.pack(self.stance(self.finish(self.crisp(d) + bones * self.bones))) * 0.1
+        return self.lib.pack(self.stance(self.finish(self.round(self.crisp(self.raw + d), **size) - self.plain + bones * self.bones))) * 0.1
 
     def sized(self, recipe, name, aim, most=2.5):
         """As much of a recipe as brings a measurement to `aim`."""
         d, lo, k = self.mix(recipe), self.now[name], 0.5
         for _ in range(6):
-            got = self.gauge(self.raw + k * d, [name])[name] - lo
+            got = self.gauge(self.round(self.raw + k * d), [name])[name] - lo
             k = float(np.clip(k * (aim - lo) / got if abs(got) > 1e-3 else most, 0.02, most))
         if k == most:
             print(f"{self.g}: {name} cannot reach {aim} with {list(recipe)[0]}")
@@ -271,15 +358,22 @@ class Maker:
 
     def sliders(self):
         """Every shape the page can add, by the name js/body.js looks for."""
-        g, out = self.g, {}
-        self.now = self.gauge(self.raw)
+        g, out, self.creases = self.g, {}, {}
+        self.now = self.gauge(self.round(self.raw))
         ends = {**SLIDERS[g], **{n: tuple((r, m, self.now[m] + by) for r, m, by in e) for n, e in LENGTHS.items()}}
+        for name in self.flesh:
+            for way, k in (("decr", -1), ("incr", 1)):
+                out[f"{name}-{way}-{g}"] = self.change(0 * self.raw, **{name: k})
+                self.creases[f"{name}-{way}-{g}"] = self.crease() if name == "seat" else None
+                self.corners = {**getattr(self, "corners", {}), f"{name} {k}": self.gauge(self.round(self.raw, **{name: k}))}
         for name, both in ends.items():
             for way, (recipe, measure, aim) in zip(("decr", "incr"), both):
                 out[f"{name}-{way}-{g}"] = self.change(self.sized(recipe, measure, aim))
-        own = self.lib.mix({n: k for n, k in self.spec["from"].items() if "/universal-" in n})
-        for name, (recipe, bones) in CORNERS[g].items():
+        own = self.lib.mix({n: k for n, k in self.spec["from"].items() if "/universal-" in n and "|" not in n})
+        for name, (recipe, bones, *size) in CORNERS[g].items():
+            size = dict(zip(("bust", "seat"), size[0])) if size else {}
             d = self.mix(recipe) - own
-            out[f"{g}-{name}"] = self.change(d, bones)
-            self.corners = {**getattr(self, "corners", {}), name: self.gauge(self.raw + d)}
+            out[f"{g}-{name}"] = self.change(d, bones, **size)
+            self.creases[f"{g}-{name}"] = self.crease()
+            self.corners = {**getattr(self, "corners", {}), name: self.gauge(self.round(self.raw + d, **size))}
         return out

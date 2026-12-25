@@ -8,6 +8,15 @@ from library import JOINTS
 LOWER = 0.56
 # Joints ride with the bone that starts there, rather than with the skin round them.
 RIDES = {"l-elbow": "lowerarm01.L", "l-hand": "wrist.L", "l-knee": "lowerleg01.L", "l-ankle": "foot.L", "l-foot-1": "foot.L", "l-toe-3-4": "toe3-1.L"}
+# The bones the page poses with, each with its parent, and which of the library's bones each one gathers up. A bone that is
+# not named goes with the nearest one above it. The left side stands for both.
+BONES = {"root": None, "spine05": "root", "spine04": "spine05", "spine03": "spine04", "spine02": "spine03", "spine01": "spine02",
+         "neck01": "spine01", "neck02": "neck01", "neck03": "neck02", "head": "neck03",
+         "clavicle.L": "spine01", "upperarm01.L": "clavicle.L", "upperarm02.L": "upperarm01.L", "lowerarm01.L": "upperarm02.L",
+         "lowerarm02.L": "lowerarm01.L", "wrist.L": "lowerarm02.L", "fingers1.L": "wrist.L", "fingers2.L": "fingers1.L",
+         "fingers3.L": "fingers2.L", "thumb1.L": "wrist.L", "thumb2.L": "thumb1.L",
+         "upperleg01.L": "root", "lowerleg01.L": "upperleg01.L", "foot.L": "lowerleg01.L"}
+GATHER = {**{f"finger{f}-{k}": f"fingers{k}" for f in (2, 3, 4, 5) for k in (1, 2, 3)}, "finger1-1": "thumb1", "finger1-2": "thumb2"}
 DEG, X, Y, Z = np.pi / 180, (1, 0, 0), (0, 1, 0), (0, 0, 1)
 
 
@@ -118,3 +127,24 @@ class Stance:
                     k = 1.0 if bone.startswith(("upperarm", "lowerarm", "wrist", "metacarpal", "finger")) else 0.35 if bone.startswith("shoulder") else 0
                     np.add.at(arm[:, side], i, k * w)
         return np.clip(arm, 0, 1)
+
+    def bones(self):
+        """The page's bones as (name, parent's place in the list), and each point's four strongest as places and shares."""
+        both = [(b, up) for b, up in BONES.items()]
+        flip = lambda b: b[:-1] + "R" if b and b.endswith(".L") else b
+        both += [(flip(b), flip(up)) for b, up in BONES.items() if b.endswith(".L")]
+        at = {b: i for i, (b, _) in enumerate(both)}
+        share = np.zeros((len(self.lib.verts), len(both)))
+        for bone, (i, w) in self.skin.items():
+            b = bone
+            while True:
+                side = b[-2:] if b.endswith((".L", ".R")) else ""
+                name = GATHER.get(b[:len(b) - len(side)], b[:len(b) - len(side)]) + side
+                if name in at:
+                    break
+                b = self.lib.skel["bones"][b]["parent"]
+            np.add.at(share[:, at[name]], i, w)
+        share[self.cover == 0, 0] = 1
+        top = np.argsort(-share, 1, kind="stable")[:, :4]
+        w = np.take_along_axis(share, top, 1)
+        return [(b, at[up] if up else -1) for b, up in both], top.astype("u1"), np.round(255 * w / w.sum(1, keepdims=True)).astype("u1")

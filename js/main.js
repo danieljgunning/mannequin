@@ -4,17 +4,17 @@ import { Stage, MOODS } from './stage.js';
 import { BodyModel } from './body.js';
 import { Figure } from './figure.js';
 import { Wardrobe, CATALOG } from './clothes.js';
-import { SOLE } from './cloth/shoe.js';
 import { Tattoos, ART } from './tattoos.js';
 import { FLASH, LETTERING, flashArt, textArt, imageArt, importImage } from './flash.js';
-import { loadLook, saveLook, defaultLook, contrast, garment } from './state.js';
+import { loadLook, saveLook, defaultLook, garment } from './state.js';
 import { tucked } from './skin.js';
-import { Swim } from './swim.js';
-import { h, tape, chips, swatches, check, toast, signed, percent } from './ui.js';
+import { Bikini } from './bikini.js';
+import { POSES } from './pose.js';
+import { h, tape, chips, pair, swatches, check, toast, signed, percent } from './ui.js';
 
 const $ = (id) => document.getElementById(id), root = document.documentElement;
 const narrow = matchMedia('(max-width: 820px)');
-let look = loadLook(), tab = 'body', slot = null, stage, man, swim, wardrobe, tattoos;
+let look = loadLook(), tab = 'body', stage, man, bikini, wardrobe, tattoos;
 const save = () => saveLook(look, () => toast('This browser would not store your look. It will be lost when you close the page.'));
 
 const DYES = {
@@ -22,9 +22,6 @@ const DYES = {
   Rust: '#a8441b', Sand: '#cdb58c', Olive: '#5f6426', Sky: '#7db4dc', Lilac: '#b7a2dd', Blush: '#efaea6',
   White: '#f2f2f0', Stone: '#b3b0a8', Slate: '#565b63', Navy: '#1b2747', Wine: '#5d1224', Black: '#141414',
 };
-const DENIMS = { Indigo: '#24395e', 'Mid blue': '#4a6a93', 'Light blue': '#89a5c1', Black: '#1d1e21', Grey: '#6d7074', Ecru: '#ddd4bf' };
-const FIRST = { swim: '#d9230f', tee: '#efeeea', jeans: DENIMS.Indigo, shorts: '#b7a88d', shoes: '#efeeea' };
-const RACK = [['The rail', ['tee', 'jeans', 'shorts', 'shoes', 'swim']]];
 const INKS = { Black: '#0b0b0b', Grey: '#5a5a5a', Pale: '#a8a8a8', White: '#f6f6f6' };
 
 // --- Body ----------------------------------------------------------------------
@@ -37,12 +34,15 @@ let calls = [];
 const cm = (key) => () => `${man.sizes[key].cm.toFixed(key === 'height' ? 0 : 1).replace(/\.0$/, '')}`;
 function sized(el, key) { const out = el.querySelector('output'); el.size = () => { out.replaceChildren(cm(key)(), h('small', {}, 'cm')); }; el.size(); return el; }
 
+// The bikini comes off before the body turns into his: it is not cut for him, and the shorts need skin it no longer presses.
+function reform() { if (!on().includes('bikini')) bikini.wear(null); man.shape(look.body); wardrobe.reshape(); }
 let shaping = 0;
 function reshape() {
   // Pointer events can outpace the screen, so reshape at most once a frame.
   shaping ||= requestAnimationFrame(() => {
     shaping = 0;
-    man.shape(look.body); wardrobe.reshape(); dressed();
+    reform();
+    if (his() === wearing) dressed(); else dress(); // each build has its own clothes
     for (const c of calls) c.el.size?.();
     word();
   });
@@ -59,14 +59,14 @@ function bodySheet() {
     calls.push(c);
     return el;
   };
-  const b = look.body, form = (v) => (v < 0.08 ? 'Female' : v > 0.92 ? 'Male' : `${Math.round(v * 100)}% male`);
+  const b = look.body;
   const height = sized(tape({ label: 'Height', value: b.height, min: 145, max: 205, step: 1, rest: 172, show: (v) => `${v}`, oninput: change('height'), onchange: () => stage.current && stage.view(stage.current) }), 'height');
   calls.push({ el: height, key: 'height' });
   return {
     left: Object.entries(LEFT).map(([k, l]) => call(k, l)),
     right: Object.entries(RIGHT).map(([k, l]) => call(k, l)),
     foot: [
-      tape({ label: 'Form', value: b.form, min: 0, max: 1, rest: 0, show: form, oninput: change('form') }), height,
+      pair({ label: 'Form', options: { female: 'Female', male: 'Male' }, value: b.form ? 'male' : 'female', onpick: (v) => change('form')(v === 'male' ? 1 : 0) }), height,
       tape({ label: 'Weight', value: b.weight, show: signed, oninput: change('weight') }),
       tape({ label: 'Muscle', value: b.muscle, show: signed, oninput: change('muscle') }),
     ],
@@ -75,52 +75,49 @@ function bodySheet() {
 
 // --- Clothes -------------------------------------------------------------------
 
-function wear(kind) {
-  const def = CATALOG[kind], c = look.clothes;
-  if (c[def.slot]?.kind === kind) { slot = def.slot; return openTab('clothes'); }
-  c[def.slot] = garment(kind, FIRST[kind]);
-  slot = def.slot; dress(); openTab('clothes');
+const his = () => look.body.form > 0.5;
+/** The pieces made for the build as it is now, hers or his, and those of them that are on. */
+const kinds = () => Object.keys(CATALOG).filter((k) => CATALOG[k].his === his());
+const on = () => { const all = kinds().filter((k) => look.clothes[k]), alone = all.find((k) => CATALOG[k].alone); return alone ? [alone] : all; };
+let wearing = null, picked = null;
+function dress() {
+  wearing = his(); const now = on();
+  if (bikini.on && !now.includes('bikini')) { bikini.wear(null); wardrobe.reshape(); } // the rest need skin it no longer presses
+  wardrobe.apply(Object.fromEntries(now.filter((k) => CATALOG[k].cloth).map((k) => [k, look.clothes[k]]))); dressed(); save();
 }
-function dress() { dressed(); wardrobe.apply(look.clothes); man.setLift(look.clothes.shoes ? SOLE : 0); wardrobe.setLift(man.lift); save(); }
+const lately = {}; // what has been taken off, to go back on as it was
+/** Put a piece on, and take off what it can't be worn with. The tube and the skirt first go on together, or she would be left half dressed. */
+function putOn(k) {
+  const was = { ...look.clothes }, off = on().filter((q) => CATALOG[q].alone || CATALOG[k].alone), add = off.length && !CATALOG[k].alone ? kinds().filter((q) => !CATALOG[q].alone) : [k];
+  for (const q of off) { lately[q] = look.clothes[q]; delete look.clothes[q]; }
+  for (const q of add) look.clothes[q] ||= lately[q] || garment(q);
+  if (off.length) toast(`${off.map((q) => CATALOG[q].name).join(' and ')} taken off.`, { label: 'Undo', run: () => { for (const q of kinds()) if (was[q]) look.clothes[q] = was[q]; else delete look.clothes[q]; picked = off[0]; dress(); openTab('clothes'); } });
+}
 
 function clothesSheet() {
-  const worn = look.clothes;
-  if (!worn[slot]) slot = ['top', 'bottom', 'shoes', 'swim'].find((s) => worn[s]) || null;
-  const it = worn[slot], def = it && CATALOG[it.kind];
-  const rack = RACK.map(([title, kinds]) => h('div', { class: 'group rack' }, h('h2', {}, title), kinds.map((k) => {
-    const on = worn[CATALOG[k].slot]?.kind === k;
-    return h('button', { type: 'button', 'aria-pressed': String(on), 'data-kind': k, '--c': on ? worn[CATALOG[k].slot].color : 'none', onclick: () => wear(k) }, h('span', { class: 'dye' }), CATALOG[k].name);
-  })));
-  const finish = (it) => (v) => {
-    // Shorts change to a colour that suits the cloth, unless one has been chosen.
-    if (it.kind === 'shorts' && v !== it.finish && !it.picked) it.color = v === 'denim' ? DENIMS['Mid blue'] : FIRST.shorts;
-    it.finish = v; if (!it.dyed) it.second = contrast(it.color); dress(); openTab('clothes');
-  };
-  const style = (v) => { if (v !== it.style && !it.picked) it.color = v === 'bandeau' ? DYES.Black : FIRST.swim; it.style = v; if (!it.dyed) it.second = contrast(it.color); dress(); openTab('clothes'); };
+  const now = on(); if (!now.includes(picked)) picked = now[0] ?? kinds()[0];
+  const k = picked, def = CATALOG[k], it = now.includes(k) && look.clothes[k], again = () => { dress(); openTab('clothes'); };
+  const rack = h('div', { class: 'group rack' }, h('h2', {}, 'The rail'), kinds().map((q) => { const worn = now.includes(q); return h('button', { type: 'button', 'aria-pressed': String(worn), ...(worn && q === k && { 'aria-current': 'true' }), 'data-kind': q, '--c': worn ? look.clothes[q].color : 'none', onclick: () => { if (!worn) putOn(q); picked = q; again(); } }, h('span', { class: 'dye' }), CATALOG[q].name); }));
   const cut = (key) => (v) => { it[key] = v; clearTimeout(cut.t); cut.t = setTimeout(dress, 120); };
-  const sizes = def ? (def.fixed ? [] : ['length', 'fit']) : [];
   const right = !it ? [h('h3', {}, 'Nothing on'), h('p', { class: 'note' }, 'Pick something from the rail to dress the mannequin.')] : [
     h('h3', {}, def.name),
-    h('div', { class: 'group' }, swatches({ label: 'Colour', colors: it.kind === 'jeans' || it.finish === 'denim' ? DENIMS : DYES, value: it.color, onpick: (c) => { it.color = c; it.picked = true; if (!it.dyed) { it.second = contrast(c); const i = $('right').querySelector('.second'); if (i) i.value = it.second; } dress(); $('left').querySelector(`[data-kind="${it.kind}"]`)?.style.setProperty('--c', c); place(); } })),
-    // The styles are hers; a masculine build wears swim shorts.
-    def.styles && look.body.form <= 0.5 && h('div', { class: 'group' }, h('h2', {}, def.styles[0]), chips({ label: def.styles[0], options: def.styles[1], value: it.style, onpick: style })),
-    def.finish && h('div', { class: 'group' }, h('h2', {}, def.finish[0]), chips({ label: def.finish[0], options: def.finish[1], value: it.finish, onpick: finish(it) }),
-      ['stripe', 'contrast'].includes(it.finish) && h('label', { class: 'custom' }, it.finish === 'stripe' ? 'Stripe colour' : 'Edging colour', h('input', { type: 'color', class: 'second', value: it.second, oninput: (e) => { it.second = e.target.value; it.dyed = true; dress(); } }))),
-    sizes.length > 0 && h('div', { class: 'group' }, sizes.includes('length') && tape({ label: 'Length', value: it.length, min: 0, max: 1, rest: CATALOG[it.kind].length, show: percent, oninput: cut('length') }),
-      sizes.includes('fit') && tape({ label: 'Looseness', value: it.fit, min: 0, max: 1, rest: CATALOG[it.kind].fit, show: percent, oninput: cut('fit') })),
-    h('div', { class: 'group' }, h('button', { type: 'button', class: 'plain', onclick: () => { const s = slot, was = look.clothes[s]; delete look.clothes[s]; dress(); openTab('clothes'); toast(`${def.name} taken off.`, { label: 'Undo', run: () => { look.clothes[s] = was; slot = s; dress(); openTab('clothes'); } }); } }, 'Take it off')),
+    h('div', { class: 'group' }, swatches({ label: 'Colour', colors: DYES, value: it.color, onpick: (c) => { it.color = c; dress(); $('left').querySelector(`[data-kind="${k}"]`)?.style.setProperty('--c', c); place(); } })),
+    def.cloth && h('div', { class: 'group' }, tape({ label: 'Length', value: it.length, min: 0, max: 1, rest: def.length, show: percent, oninput: cut('length') }),
+      tape({ label: 'Looseness', value: it.fit, min: 0, max: 1, rest: def.fit, show: percent, oninput: cut('fit') })),
+    h('div', { class: 'group' }, h('button', { type: 'button', class: 'plain', onclick: () => { lately[k] = it; delete look.clothes[k]; again(); toast(`${def.name} taken off.`, { label: 'Undo', run: () => { look.clothes[k] = it; for (const q of on()) if (q !== k && (CATALOG[q].alone || def.alone)) delete look.clothes[q]; picked = k; again(); } }); } }, 'Take it off')),
   ];
-  calls = it && slot !== 'swim' ? [{ el: right[0], side: 'right', slot }] : [];
-  return { left: rack, right, foot: [
-    tape({ label: 'Wind', value: look.wind, min: 0, max: 1, rest: 0, show: (v) => (v < 0.02 ? 'Still' : v < 0.35 ? 'Breeze' : v < 0.7 ? 'Windy' : 'Gale'), oninput: (v) => { look.wind = v; blow(); save(); } }),
-    h('p', { class: 'hint' }, 'Pull the cloth to move it. Flick the ring on the floor to spin.'),
+  calls = it && def.cloth ? [{ el: right[0], side: 'right', slot: k }] : [];
+  return { left: [rack], right, foot: [
+    // The bikini fits too closely to be moved by the wind.
+    now.some((q) => CATALOG[q].cloth) && tape({ label: 'Wind', value: look.wind, min: 0, max: 1, rest: 0, show: (v) => (v < 0.02 ? 'Still' : v < 0.35 ? 'Breeze' : v < 0.7 ? 'Windy' : 'Gale'), oninput: (v) => { look.wind = v; blow(); save(); } }),
+    h('p', { class: 'hint' }, `${now.some((q) => CATALOG[q].cloth) ? 'Pull the cloth to move it. ' : ''}Flick the ring on the floor to spin.`),
   ] };
 }
 const blow = () => wardrobe.air(look.wind < 0.02 ? 0 : look.wind * 7, 0.7);
 
 // --- Tattoos ---------------------------------------------------------------------
 
-let source = 'flash', pending = null, selected = null, drawing = null, clothesOn = false;
+let source = 'flash', pending = null, selected = null, drawing = null, clothesOn = true;
 const words = { text: '', font: Object.keys(LETTERING)[0] };
 const current = () => look.tattoos.find((t) => t.id === selected);
 
@@ -228,14 +225,13 @@ function tattooSheet() {
         if (pending) put(at); else if (current()) { current().at = Array.from(at); tattoos.sync(current()); save(); } else toast('Pick a design first, then a spot.');
       } }, name)))),
     ],
-    foot: [h('p', { class: 'hint' }, tattooHint()), Object.keys(look.clothes).some((s) => s !== 'swim') && check({ label: 'Show clothes', checked: clothesOn, onchange: (v) => { clothesOn = v; dressed(); } })],
+    foot: [h('p', { class: 'hint' }, tattooHint()), on().length > 0 && check({ label: 'Show clothes', checked: clothesOn, onchange: (v) => { clothesOn = v; dressed(); } })],
   };
 }
 const dressed = () => {
-  const on = (wardrobe.group.visible = tab !== 'tattoos' || clothesOn);
-  tucked.value = on ? 1 : 0; const { top, bottom } = wardrobe.worn; // only once they are really on
-  const own = look.clothes.swim || (!on && (look.clothes.top || look.clothes.bottom) ? garment('swim', '#141414') : null); // hiding the clothes to tattoo leaves swimwear
-  swim.wear(own && { color: own.color, style: own.style, edge: own.finish === 'contrast' ? own.second : own.color }, !(on && top), Boolean(on && bottom)); stage.invalidate(); };
+  const seen = (wardrobe.group.visible = tab !== 'tattoos' || clothesOn);
+  tucked.value = seen ? 1 : 0;
+  bikini.wear(seen && on().includes('bikini') ? look.clothes.bikini.color : null); stage.invalidate(); };
 
 // --- Page --------------------------------------------------------------------------
 
@@ -284,9 +280,14 @@ function place() {
       for (let i = 0; i < x.length; i += 3) { const side = x[i] * rx + x[i + 2] * rz; if (Math.abs(x[i + 1] - mid) < 0.02 && side > best) { best = side; k = i; } }
       point.set(x[k], x[k + 1], x[k + 2]);
       c.g.querySelector('circle').style.fill = look.clothes[c.slot].color;
-    } else point.set(...man.sizes[c.key][c.side]);
+    } else {
+      // Whichever side of the body is nearer the panel just now.
+      const on = (side) => man.group.localToWorld(point.set(...man.gone(man.sizes[c.key][side]))).project(stage.camera).x, l = on('left'), r = on('right');
+      if (c.side === 'left' && l < r) on('left');
+      if (c.side === 'right' && r < l) on('left');
+    }
     c.g.style.display = '';
-    man.group.localToWorld(point).project(stage.camera);
+    if (c.slot) man.group.localToWorld(point).project(stage.camera);
     const px = ((point.x + 1) / 2) * w, py = ((1 - point.y) / 2) * H, left = c.side === 'left', x0 = left ? r.right + 8 : r.left - 8, y0 = r.top + (c.slot ? r.height / 2 : 13);
     const elbow = x0 + (left ? 1 : -1) * Math.max(12, Math.abs(px - x0) * 0.32);
     c.g.firstChild.setAttribute('d', `M${x0} ${y0}H${elbow}L${px} ${py}`);
@@ -300,8 +301,15 @@ function setMood(name) {
   $('mood').setAttribute('aria-label', name === 'studio' ? 'Switch to spotlight' : 'Switch to studio light');
 }
 
+/** Stand another way, seen from where that looks best. */
+function pose(name, instant = false) {
+  look.pose = name; man.strike(name, instant);
+  for (const b of $('poses').children) b.setAttribute('aria-pressed', String(b.dataset.pose === name));
+}
+function lookFrom(name, instant) { stage.spin = 0; stage.view(name, instant, true); for (const q of $('views').querySelectorAll('[data-view]')) if (q.dataset.view === name) q.setAttribute('aria-pressed', 'true'); else q.removeAttribute('aria-pressed'); }
+
 function applyAll() {
-  setMood(look.mood); man.shape(look.body); wardrobe.reshape(); dress(); blow();
+  setMood(look.mood); reform(); pose(look.pose, true); dress(); blow();
   for (const id of [...tattoos.items.keys()]) if (!look.tattoos.some((t) => t.id === id)) tattoos.remove(id);
   for (const t of look.tattoos) tattoos.sync(t);
   tattoos.order(look.tattoos);
@@ -317,11 +325,11 @@ function frameFigure() {
 function pointers() {
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), canvas = stage.canvas, floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), v = new THREE.Vector3();
   const aim = (e) => { const r = canvas.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2); ray.setFromCamera(ndc, stage.camera); };
-  const cloth = () => (wardrobe.group.visible ? ray.intersectObjects(wardrobe.group.children, false)[0] : null);
+  const cloth = () => (wardrobe.group.visible ? ray.intersectObjects(wardrobe.group.children, false)[0] : null), covers = () => cloth() || ray.intersectObjects(bikini.pieces(), false)[0];
   const skin = () => {
     const s = ray.intersectObject(man.mesh, false)[0];
     if (!s) return null;
-    const c = cloth();
+    const c = covers();
     if (c && c.distance < s.distance + 0.01) return { covered: true };
     const f = [s.face.a, s.face.b, s.face.c], w = s.barycoord.toArray(), R = man.rest;
     return { at: [0, 1, 2].map((k) => f.reduce((q, i, j) => q + R[i * 3 + k] * w[j], 0)), over: tattoos.hit(f, w, look.tattoos) };
@@ -338,8 +346,6 @@ function pointers() {
       const c = cloth();
       if (!c) return;
       const s = c.object.userData.slot;
-      if (s !== slot) { slot = s; openTab('clothes'); }
-      if (wardrobe.worn[s].fixed) return;
       act = { type: 'pull', plane: new THREE.Plane().setFromNormalAndCoplanarPoint(stage.camera.getWorldDirection(new THREE.Vector3()), c.point) };
       wardrobe.grab(s, man.group.worldToLocal(c.point.clone()).toArray());
       $('stage').classList.add('pulling');
@@ -412,15 +418,16 @@ function pointers() {
 async function start() {
   const model = await BodyModel.load(new URL('../assets/body.bin', import.meta.url));
   stage = new Stage($('stage'));
-  man = new Figure(stage, model); swim = new Swim(man);
+  man = new Figure(stage, model); bikini = new Bikini(man);
   restJoints = structuredClone(model.joints);
   tattoos = new Tattoos(man);
   wardrobe = new Wardrobe(stage, man);
   wardrobe.onfail = () => toast('The clothes stopped working. Reload the page to try again.');
   wardrobe.onworn = () => { dressed(); place(); };
-  stage.onstep = (dt) => wardrobe.tick(dt, stage.spin);
+  stage.onstep = (dt) => { if (man.move) wardrobe.reshape(); man.tick(); wardrobe.tick(dt, stage.spin); };
+  $('poses').append(...Object.entries(POSES).map(([k, p]) => h('button', { type: 'button', 'data-pose': k, onclick: () => { if (look.pose === k) return; pose(k); wardrobe.reshape(); lookFrom(p.view); save(); } }, p.name)));
   stage.onframe = () => { root.classList.toggle('near', stage.camera.position.distanceTo(stage.controls.target) < 3.1 * stage.bodyScale); place(); };
-  applyAll(); frameFigure(); openTab('body'); pointers();
+  applyAll(); lookFrom(POSES[look.pose].view, true); frameFigure(); openTab('body'); pointers();
 
   for (const b of $('tabs').children) b.addEventListener('click', () => openTab(b.dataset.tab));
   $('tabs').addEventListener('keydown', (e) => {
@@ -430,7 +437,7 @@ async function start() {
     const all = [...$('tabs').children], n = all[(all.findIndex((b) => b.dataset.tab === tab) + d + all.length) % all.length];
     n.focus(); openTab(n.dataset.tab);
   });
-  for (const b of $('views').querySelectorAll('[data-view]')) b.addEventListener('click', () => { stage.spin = 0; stage.turntable.rotation.y = 0; stage.view(b.dataset.view); for (const q of $('views').children) q.removeAttribute('aria-pressed'); b.setAttribute('aria-pressed', 'true'); });
+  for (const b of $('views').querySelectorAll('[data-view]')) b.addEventListener('click', () => lookFrom(b.dataset.view));
   stage.controls.addEventListener('start', () => { for (const q of $('views').children) q.removeAttribute('aria-pressed'); });
   $('spin').addEventListener('click', () => { stage.spin = Math.min(9, stage.spin + 6); stage.invalidate(); });
   $('mood').addEventListener('click', () => { setMood(look.mood === 'studio' ? 'spotlight' : 'studio'); save(); });
@@ -443,13 +450,14 @@ async function start() {
   });
   $('reset').addEventListener('click', () => {
     const was = look;
-    look = defaultLook(); selected = slot = null; applyAll(); openTab(tab); save();
-    toast('Started over.', { label: 'Undo', run: () => { look = was; applyAll(); openTab(tab); save(); } });
+    const swap = (to) => { const turned = look.pose !== to.pose; look = to; applyAll(); if (turned) lookFrom(POSES[look.pose].view); openTab(tab); save(); };
+    selected = null; swap(defaultLook());
+    toast('Started over.', { label: 'Undo', run: () => swap(was) });
   });
   addEventListener('resize', frameFigure);
   document.fonts?.ready.then(word);
   document.body.classList.add('ready');
-  window.mannequin = { get look() { return look; }, stage, man, swim, wardrobe, tattoos, openTab };
+  window.mannequin = { get look() { return look; }, stage, man, bikini, wardrobe, tattoos, openTab };
 }
 
 // A timer rather than an animation frame, so a page opened in the background still loads.

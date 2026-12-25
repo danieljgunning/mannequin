@@ -56,6 +56,13 @@ export function chips({ label, options, value, onpick }) {
   return box;
 }
 
+/** One button in two halves, for picking between two things. */
+export function pair({ label, options, value, onpick }) {
+  const halves = chips({ label, options, value, onpick });
+  halves.className = 'halves';
+  return h('div', { class: 'pair' }, h('span', { class: 'name' }, label), halves);
+}
+
 /** Named colours plus a custom picker. */
 export function swatches({ label, colors, value, onpick }) {
   const box = h('div', { class: 'swatches', role: 'group', 'aria-label': label });

@@ -1,7 +1,8 @@
 // The mannequin on the turntable: skin, live measurements and the tape measure.
 import * as THREE from 'three';
-import { BODY_DEFAULT } from './body.js';
+import { BODY_DEFAULT, calm, calmed, unfold, vertexNormals } from './body.js';
 import { skinMaterial, tuckedDepth } from './skin.js';
+import { Poser, POSES } from './pose.js';
 
 function hull(pts) {
   pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -18,28 +19,32 @@ export class Figure {
     body.shape(BODY_DEFAULT);
     this.rest = body.positions.slice();
     this.restNormals = body.normals.slice();
-    this.restJoints = structuredClone(body.joints);
+    this.restJoints = structuredClone(body.joints); body.calmed = calmed(body, this.rest, this.restJoints);
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(body.posed, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('normal', new THREE.BufferAttribute(body.normals, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('position', new THREE.BufferAttribute(body.shown, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('normal', new THREE.BufferAttribute(body.shownNormals, 3).setUsage(THREE.DynamicDrawUsage));
     g.setIndex(new THREE.BufferAttribute(body.index, 1));
     g.setAttribute('aShade', new THREE.BufferAttribute(new Float32Array(body.count), 1));
     g.setAttribute('aTuck', new THREE.BufferAttribute(new Float32Array(body.count), 1));
+    g.setAttribute('aStood', new THREE.BufferAttribute(body.posed, 3).setUsage(THREE.DynamicDrawUsage));
     this.mesh = new THREE.Mesh(g, skinMaterial());
     this.mesh.customDepthMaterial = tuckedDepth();
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
     this.group.add(this.mesh);
-    this.scale = 1; this.lift = 0;
+    this.scale = 1;
+    this.poser = new Poser(body);
     this.buildTape();
   }
 
   shape(b) {
     this.body.shape(b);
     const g = this.mesh.geometry;
-    g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true;
+    if (this.poser.pose !== POSES.stand) this.poser.solve();
+    this.redraw();
     if (this.form !== b.form) { this.form = b.form; this.body.shade(b.form, g.attributes.aShade.array); g.attributes.aShade.needsUpdate = true; }
-    g.boundingSphere = null;
+    const { fold, crease } = this.mesh.material.userData; fold.value.set(...this.body.fold.curve); crease.value = this.body.fold.clear;
+    const { under, underCrease } = this.mesh.material.userData; under.value.set(...this.body.under.curve); underCrease.value = this.body.under.clear;
     this.scale = b.height / 100 / this.body.top;
     this.stage.bodyScale = b.height / 172;
     this.place();
@@ -47,10 +52,37 @@ export class Figure {
     if (this.showing) this.showTape(this.showing);
     this.onShape?.();
   }
+  /** Stand another way. It moves there over a moment, or at once. */
+  strike(name, instant = false) {
+    const { poser } = this, pose = POSES[name] || POSES.stand, to = pose === POSES.stand ? 0 : 1;
+    if (to && poser.pose !== pose) { poser.pose = pose; poser.solve(); }
+    if (instant || matchMedia('(prefers-reduced-motion: reduce)').matches) { this.move = null; this.bend(to); } else this.move = { from: poser.amount, to, t0: performance.now() };
+    this.stage.invalidate();
+  }
+  bend(t) { const { poser } = this; if (t > 0) poser.take(t); else { poser.amount = 0; poser.pose = POSES.stand; } this.redraw(); if (this.showing) this.showTape(this.showing); }
+  redraw() { this.stale = true; this.stage.invalidate(); }
+  /** Called before each picture: put the standing body, with all that is on it, into the pose. */
+  tick() {
+    if (this.move) { const { from, to, t0 } = this.move, t = Math.min(1, (performance.now() - t0) / 800); if (t >= 1) this.move = null; this.bend(from + (to - from) * t * t * (3 - 2 * t)); }
+    if (!this.stale) return;
+    this.stale = false;
+    const { body, poser } = this, g = this.mesh.geometry;
+    if (poser.on) { poser.whole(body.posed, body.shown); vertexNormals(body.shown, body.index, body.shownNormals); } else { body.shown.set(body.posed); body.shownNormals.set(body.normals); }
+    const raw = poser.on ? body.shownNormals.slice() : null; calm(body, body.shownNormals);
+    if (raw && unfold(body, body.shown, raw, body.shownNormals)) calm(body, vertexNormals(body.shown, body.index, body.shownNormals));
+    g.attributes.position.needsUpdate = g.attributes.aStood.needsUpdate = g.attributes.normal.needsUpdate = true; g.boundingSphere = null;
+    this.onBend?.(poser);
+  }
+  /** Where a spot by the standing body has gone, by the nearest skin. */
+  gone(p) {
+    if (!this.poser.on) return p;
+    let v = this.near.get(p);
+    if (v === undefined) { const P = this.body.posed; let best = 9; for (let i = 0; i < P.length; i += 3) { const d = (P[i] - p[0]) ** 2 + (P[i + 1] - p[1]) ** 2 + (P[i + 2] - p[2]) ** 2; if (d < best) { best = d; v = i / 3; } } this.near.set(p, v); }
+    return this.poser.carry(this.poser.turns, v * 8, p, 0, [0, 0, 0]);
+  }
   /** How far each point sits in from the skin, in metres, because something covers it. */
   setTuck(depth) { const a = this.mesh.geometry.getAttribute('aTuck'); a.array.set(depth); a.needsUpdate = true; this.onTuck?.(depth); this.stage.invalidate(); }
-  setLift(v) { this.lift = v; this.place(); }
-  place() { this.group.scale.setScalar(this.scale); this.group.position.y = this.lift * this.scale; this.stage.invalidate(); }
+  place() { this.group.scale.setScalar(this.scale); this.stage.invalidate(); }
 
   /** The tape pulled snug round the body where it crosses a plane. */
   loop(o, n, want) {
@@ -70,6 +102,7 @@ export class Figure {
 
   /** Real sizes in centimetres, with the spot on the body each one belongs to. */
   measure() {
+    this.near = new WeakMap(); // for finding where each of these goes in a pose
     const J = this.body.joints, cm = this.scale * 100, m = (this.sizes = {}), angle = this.body.angle;
     const torso = (x, a) => Math.abs(a) < 0.5, leg = (x, a) => x > 0 && a === 0;
     const ring = (key, y, want = torso) => { const l = this.loop([0, y, 0], [0, 1, 0], want); let left = [0, y, 0], right = left; for (const p of l.points) { if (p[0] < left[0]) left = p; if (p[0] > right[0]) right = p; } return (m[key] = { cm: l.length * cm, loop: l, left, right }); };
@@ -92,7 +125,7 @@ export class Figure {
     const E = pose(J['l-elbow']), H = pose(J['l-hand']), mid = S.map((v, i) => v + (E[i] - v) * 0.55), dir = E.map((v, i) => v - S[i]), l = Math.hypot(...dir);
     const a = this.loop(mid, dir.map((v) => v / l), (x, w, d) => w > 0.6 && d < 0.02);
     m.arms = { cm: a.length * cm, loop: a, left: mid, right: a.points.reduce((p, q) => (q[1] + q[0] > p[1] + p[0] ? q : p), mid) };
-    line('reach', S, H, [H[0], H[1], H[2]]); m.reach.cm = (l + Math.hypot(H[0] - E[0], H[1] - E[1], H[2] - E[2])) * cm;
+    line('reach', S, H, [H[0], H[1], H[2]]); m.reach.line = [S, E, H]; m.reach.cm = (l + Math.hypot(H[0] - E[0], H[1] - E[1], H[2] - E[2])) * cm;
     line('height', [-0.42, 0, 0], [-0.42, this.body.top, 0], [0, this.body.top, 0]); m.height.cm = this.body.top * cm;
     m.ankle = ankle;
   }
@@ -122,6 +155,7 @@ export class Figure {
       const n = m.loop.n, mid = m.loop.points.reduce((s, p) => s.map((v, i) => v + p[i] / m.loop.points.length), [0, 0, 0]);
       path = m.loop.points.map((p) => { const d = p.map((v, i) => v - mid[i]), l = Math.hypot(...d); return p.map((v, i) => v + (d[i] / l) * 0.009); }); path.push(path[0]); up = n;
     } else { path = m.line; const d = path[1].map((v, i) => v - path[0][i]); up = Math.abs(d[1]) > Math.abs(d[0]) ? [1, 0, 0] : [0, 1, 0]; }
+    if (this.poser.on && key !== 'height') path = path.map((p) => this.gone(p));
     let run = 0;
     path.forEach((p, i) => {
       if (i) run += Math.hypot(...p.map((v, a) => v - path[i - 1][a]));

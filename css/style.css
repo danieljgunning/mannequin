@@ -41,10 +41,11 @@ header > * { pointer-events: auto; }
 #tabs button:hover { color: var(--ink); }
 #tabs [aria-selected="true"] { font-weight: 800; color: var(--ink); }
 #tools { display: flex; gap: 22px; padding-top: 12px; }
-#tools button, #views button { color: var(--soft); padding: 6px 0; }
-#tools button:hover, #views button:hover { color: var(--ink); }
+#tools button, #views button, #poses button { color: var(--soft); padding: 6px 0; }
+#tools button:hover, #views button:hover, #poses button:hover { color: var(--ink); }
 #views { position: fixed; right: var(--edge); bottom: calc(clamp(14px, 2.6vh, 26px) + env(safe-area-inset-bottom, 0px)); display: flex; gap: 18px; z-index: 3; }
-#views [aria-pressed="true"] { color: var(--ink); font-weight: 700; }
+#poses { position: fixed; left: var(--edge); bottom: calc(clamp(14px, 2.6vh, 26px) + env(safe-area-inset-bottom, 0px)); display: flex; gap: 18px; z-index: 3; }
+:is(#views, #poses) [aria-pressed="true"] { color: var(--ink); font-weight: 700; }
 
 /* --- Controls round the figure --- */
 #sheet { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
@@ -57,14 +58,14 @@ header > * { pointer-events: auto; }
 #foot label, #foot .name { white-space: nowrap; }
 #foot { position: absolute; left: 0; right: 0; bottom: clamp(48px, 8vh, 70px); display: flex; justify-content: center; align-items: flex-end; gap: clamp(18px, 2.6vw, 44px); padding: 0 var(--edge); }
 #foot > * { pointer-events: auto; }
-#foot .tape { width: clamp(120px, 13vw, 190px); }
+#foot :is(.tape, .pair) { width: clamp(120px, 13vw, 190px); }
 #foot .hint { color: var(--soft); max-width: 34ch; text-wrap: balance; }
 
 /* Zoomed in, the figure passes behind the controls, so back them. */
 @media (min-width: 821px) {
-  .near #foot > *, .near #views { background: var(--veil); padding: 8px 12px; }
+  .near #foot > *, .near #views, .near #poses { background: var(--veil); padding: 8px 12px; }
   .near :is(#left, #right) > * { background: var(--veil); }
-  .near #views { margin: -8px -12px; }
+  .near :is(#views, #poses) { margin: -8px -12px; }
 }
 
 /* A slider drawn as a ruler */
@@ -86,6 +87,13 @@ header > * { pointer-events: auto; }
 .tape input::-moz-range-thumb { width: var(--thumb); height: 22px; background: var(--ink); border: 0; border-radius: 0; }
 .tape:hover .name, .tape:focus-within .name { color: var(--ink); }
 .tape input:hover::-webkit-slider-thumb, .tape input:active::-webkit-slider-thumb { transform: scale(1.7, 1.25); }
+/* One button in two halves */
+.pair .name { display: block; color: var(--soft); margin-bottom: 1px; }
+.halves { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--ink); }
+.halves .chip { padding: 4px 0; border: 0; text-align: center; font-weight: 600; }
+.halves .chip:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.halves .chip[aria-pressed="true"] { background: var(--press); color: var(--on-press); }
+
 #right .tape + .tape { margin-top: 12px; }
 [data-tab="body"] #right .tape + .tape { margin-top: 0; }
 
@@ -95,9 +103,10 @@ h3 { font-size: clamp(27px, 2.5vw, 38px); line-height: 1; font-weight: 800; lett
 .group + .group { margin-top: clamp(14px, 2.6vh, 26px); }
 .rack button { display: flex; align-items: center; width: 100%; font-size: 21px; line-height: 1.12; padding: 4px 0; font-weight: 300; letter-spacing: -.01em; transition: font-weight .2s; }
 .rack button:hover { font-weight: 550; }
-.rack [aria-pressed="true"] { font-weight: 750; }
+.rack [aria-pressed="true"] { font-weight: 480; }
+.rack [aria-current] { font-weight: 750; }
 .rack .dye { width: 0; height: 15px; background: var(--c); transition: width .25s, margin .25s; }
-.rack [aria-pressed="true"] .dye { width: 15px; margin-inline-end: 9px; }
+.rack [aria-pressed="true"] .dye { width: 15px; margin-inline-end: 9px; box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent); }
 .chips { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .chip { color: var(--soft); padding: 5px 0; border-bottom: 2px solid transparent; }
 [data-tab="tattoos"] #left .chips { column-gap: 12px; }
@@ -164,12 +173,13 @@ textarea { width: 100%; margin: 10px 0 8px; padding: 10px; font-size: 18px; bord
   #tools button { padding: 7px 0; }
   #tabs { flex-direction: column; gap: 0; }
   #views { top: calc(var(--view) - 40px); bottom: auto; left: 0; right: 0; justify-content: center; }
+  #poses { top: calc(var(--view) - 70px); bottom: auto; left: 0; right: 0; justify-content: center; }
   #sheet { inset: var(--view) 0 0; overflow: hidden auto; display: flex; flex-direction: column; gap: 22px; padding: 18px var(--edge) calc(28px + env(safe-area-inset-bottom, 0px)); pointer-events: auto; border-top: 1px solid var(--rule); background: var(--back); transition: background-color .6s; }
   #left, #right, #foot { mask-image: none !important; padding: 0 !important; }
   #left, #right, #foot { position: static; width: auto; overflow: visible; flex: none; display: block; padding: 0; }
   #foot { order: -1; }
   [data-tab="body"] :is(#left, #right, #foot) { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 22px; }
-  [data-tab="body"] #foot > .tape:first-child { grid-column: 1 / -1; width: auto; }
+  [data-tab="body"] #foot > .pair { grid-column: 1 / -1; width: auto; }
   [data-tab="clothes"] #foot, [data-tab="tattoos"] #foot { order: 3; }
   #foot .tape { width: auto; }
   .tape input { height: 38px; }
@@ -182,7 +192,7 @@ textarea { width: 100%; margin: 10px 0 8px; padding: 10px; font-size: 18px; bord
   [data-tab="clothes"] .rack h2 { display: none; }
   [data-tab="clothes"] .rack button { width: auto; flex: none; white-space: nowrap; }
   .flash { grid-template-columns: repeat(4, 1fr); }
-  .chip { padding: 9px 0; }
+  .chip, .halves .chip { padding: 9px 0; }
   .pad { max-width: 340px; }
   #toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: max-content; }
 }

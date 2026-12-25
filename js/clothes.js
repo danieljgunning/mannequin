@@ -2,27 +2,19 @@
 // the background thread that cuts and moves the cloth.
 import * as THREE from 'three';
 import { vertexNormals } from './body.js';
-import { tuckedDepth } from './skin.js';
-import { clothMaterial, dye, setupOf, shoeMaterial } from './tailoring.js';
+import { dye, tuckedDepth } from './skin.js';
+import { BAND, clothMaterial } from './tailoring.js';
+import { Surface, Trim, along, gloom } from './cords.js';
 
-// slot decides what replaces what; layer decides what sits on top of what. `finish` is the one choice
-// each piece offers beyond its colour and cut.
+// What can be worn, and whose it is. The bikini is drawn by bikini.js; the rest is simulated cloth, where
+// `layer` decides what sits on top of what. `first` is what each starts out in, and `alone` can't be worn with anything else.
 export const CATALOG = {
-  swim: { name: 'Swimwear', slot: 'swim', fixed: true, styles: ['Style', { triangle: 'Triangle', bandeau: 'Crystal bandeau' }], finish: ['Edging', { tonal: 'Matching', contrast: 'Contrast' }] }, // drawn by swim.js, not the cloth
-  tee: { name: 'T-shirt', slot: 'top', layer: 1, length: 0.58, fit: 0.42, thick: 0.0013, fabric: 'jersey', finish: ['Pattern', { plain: 'Plain', stripe: 'Striped' }] },
-  jeans: { name: 'Jeans', slot: 'bottom', layer: 0, length: 0.86, fit: 0.32, thick: 0.002, fabric: 'denim', finish: ['Wash', { raw: 'Raw', washed: 'Washed', faded: 'Faded' }], usual: 'washed' },
-  shorts: { name: 'Shorts', slot: 'bottom', layer: 0, length: 0.48, fit: 0.5, thick: 0.0017, fabric: 'twill', finish: ['Fabric', { cotton: 'Cotton twill', denim: 'Denim' }] },
-  shoes: { name: 'Trainers', slot: 'shoes', layer: -1, fixed: true },
+  bikini: { name: 'Bikini', his: false, first: true, alone: true, color: '#0a7f55' },
+  tube: { name: 'Boob tube', his: false, color: '#7db4dc', cloth: true, layer: 0, length: 0.35, fit: 0.20, thick: 0.0014, fabric: 'rib' },
+  skirt: { name: 'Skirt', his: false, color: '#7db4dc', cloth: true, layer: 0, length: 0.30, fit: 0.50, thick: 0.0012, fabric: 'crepe' },
+  shorts: { name: 'Shorts', his: true, first: true, color: '#141414', cloth: true, layer: 0, length: 0.32, fit: 0.45, thick: 0.0013, fabric: 'cotton' },
 };
-export const SLOTS = ['top', 'bottom', 'shoes'];
-const fabricOf = (it) => (it.finish === 'denim' ? 'denim' : CATALOG[it.kind].fabric);
-
-/** Shoes come finely made already, so their points are used as they are. */
-class Finished {
-  constructor(index, n) { this.n = this.count = n; this.index = this.skin = index; }
-  run(p, out) { out.set(p); return out; }
-  turn() {}
-}
+const CLOTH = Object.keys(CATALOG).filter((k) => CATALOG[k].cloth);
 
 /** One round of Loop subdivision: smooth folds from a coarse simulation. */
 class Smoother {
@@ -77,6 +69,21 @@ class Smoother {
   }
 }
 
+/** The cord that draws the waistband in: out through two eyelets, tied in a bow, with its ends hanging. */
+function drawcord({ marks }, g, skin) {
+  const cloth = new Surface(g.getAttribute('aRest').array, skin), y = marks.rise - BAND * 0.54, seek = (x, up) => cloth.meets([x, y + up, 0.6], [0, 0, -1]), wide = 0.0021, deep = 0.0017, runs = [];
+  for (const s of [1, -1]) {
+    const lay = (pts, n) => along(pts.map(([x, up, l]) => [x * s, up, l]), n, seek);
+    runs.push({ spots: lay([[0.021, 0.001, -0.001], [0.013, 0, 0.0030], [0.001, -0.004, 0.0040]], 9), wide, deep });
+    runs.push({ spots: lay([[0.001, -0.004, 0.0040], [0.013, -0.001, 0.0075], [0.029, -0.010, 0.0070], [0.034, -0.024, 0.0045], [0.025, -0.029, 0.0040], [0.011, -0.017, 0.0055], [0.001, -0.005, 0.0050]], 34), wide, deep });
+    runs.push({ spots: lay([[0.001, -0.004, 0.0040], [0.006, -0.022, 0.0040], [0.010, -0.050, 0.0032], [s > 0 ? 0.011 : 0.014, s > 0 ? -0.088 : -0.078, 0.0030]], 28), wide, deep, round: true, hang: 1 });
+    runs.push({ spots: lay([[0.0185, 0.001, 0.0006], [0.0235, 0.001, 0.0006]], 6), wide: 0.0030, deep: 0.0009, round: true, bare: true });
+  }
+  runs.push({ spots: along([[-0.0050, -0.0035, 0.0055], [0.0050, -0.0045, 0.0055]], 7, seek), wide: 0.0038, deep: 0.0031, round: true, bare: true });
+  const t = new Trim(runs, new THREE.MeshPhysicalMaterial({ roughness: 0.85, sheen: 1, sheenRoughness: 0.6, specularIntensity: 0.25 }), gloom());
+  t.mesh.castShadow = true; return t;
+}
+
 export class Wardrobe {
   constructor(stage, figure) {
     const { body } = figure;
@@ -94,24 +101,25 @@ export class Wardrobe {
   reshape() { this.stale = true; this.still = false; }
   sendBody() {
     this.stale = false;
-    const { positions, posed, normals, joints, top, angle } = this.body, a = positions.slice(), b = posed.slice(), c = normals.slice();
-    this.send({ type: 'body', positions: a, posed: b, normals: c, joints, top, angle }, [a.buffer, b.buffer, c.buffer]);
+    this.figure.tick(); // so that what is shown is the body as it is now
+    const { positions, posed, shown, shownNormals, joints, top, angle } = this.body, a = positions.slice(), b = shown.slice(), c = shownNormals.slice(), bent = this.figure.poser.on;
+    this.send({ type: 'body', positions: a, posed: b, normals: c, joints, top, angle, bent, stood: bent ? posed.slice() : null }, [a.buffer, b.buffer, c.buffer]);
     this.still = false;
   }
 
   /** Make what is worn match the look. */
   apply(clothes) {
     if (this.stale) this.sendBody();
-    for (const slot of SLOTS) {
-      const it = clothes[slot], def = it && CATALOG[it.kind];
-      if (!def) { this.drop(slot); continue; }
-      const key = JSON.stringify([it.kind, ...(def.fixed ? [] : [it.length, it.fit])]), cloth = fabricOf(it);
+    for (const slot of CLOTH) {
+      const it = clothes[slot], def = CATALOG[slot];
+      if (!it) { this.drop(slot); continue; }
+      const key = JSON.stringify([it.length, it.fit]);
       if (this.ask[slot]?.key !== key) {
-        this.ask[slot] = { key, fabric: cloth };
-        this.send({ type: 'dress', id: slot, key, kind: it.kind, opts: { length: it.length ?? 0.5, fit: it.fit ?? 0.5 }, layer: def.layer, fabric: cloth });
+        this.ask[slot] = { key };
+        this.send({ type: 'dress', id: slot, key, kind: slot, opts: { length: it.length, fit: it.fit }, layer: def.layer, fabric: def.fabric });
         this.still = false; this.settle = Math.max(this.settle, 1);
-      } else if (this.ask[slot].fabric !== cloth) { this.ask[slot].fabric = cloth; this.send({ type: 'fabric', id: slot, fabric: cloth }); this.still = false; }
-      this.ask[slot].item = it; this.ask[slot].def = def;
+      }
+      this.ask[slot].item = it;
       if (this.worn[slot]) this.paint(slot);
     }
     this.stage.invalidate();
@@ -122,28 +130,33 @@ export class Wardrobe {
     delete this.ask[slot];
     const w = this.worn[slot];
     if (!w) return;
-    this.group.remove(w.mesh); w.mesh.geometry.dispose(); w.mesh.material.dispose();
-    delete this.worn[slot];
+    this.bin(w); delete this.worn[slot];
     this.onworn?.();
+  }
+
+  bin({ mesh, cord }) {
+    this.group.remove(mesh);
+    for (const q of [mesh, cord?.mesh, cord?.shadow].filter(Boolean)) { q.geometry.dispose(); q.material.dispose(); }
   }
 
   cut(m) {
     if (this.ask[m.id]?.key !== m.key) return; // changed their mind already
-    const old = this.worn[m.id], sm = new (m.fixed ? Finished : Smoother)(m.index, m.rest.length / 3), g = new THREE.BufferGeometry(), N = sm.count;
-    const info = m.shoe?.info || new Float32Array(m.edge.length * 4); if (!m.shoe) m.edge.forEach((v, i) => info.set([v, m.part[i], m.head[i], m.tail[i]], i * 4));
+    const old = this.worn[m.id], sm = new Smoother(m.index, m.rest.length / 3), g = new THREE.BufferGeometry(), N = sm.count;
+    const info = new Float32Array(m.edge.length * 4); m.edge.forEach((v, i) => info.set([v, 0, m.head[i], m.tail[i]], i * 4));
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('aRest', new THREE.BufferAttribute(sm.run(m.shoe?.local || m.rest, new Float32Array(N * 3)), 3));
-    if (m.lay) g.setAttribute('aLay', new THREE.BufferAttribute(sm.run(m.lay, new Float32Array(N * 4), 4), 4));
+    g.setAttribute('aRest', new THREE.BufferAttribute(sm.run(m.rest, new Float32Array(N * 3)), 3));
+    g.setAttribute('aLay', new THREE.BufferAttribute(sm.run(m.lay, new Float32Array(N * 4), 4), 4));
     g.setAttribute('aInfo', new THREE.BufferAttribute(sm.run(info, new Float32Array(N * 4), 4), 4));
     g.setAttribute('aTuck', new THREE.BufferAttribute(new Float32Array(N), 1));
     g.setIndex(new THREE.BufferAttribute(sm.index, 1));
-    const mesh = new THREE.Mesh(g, m.shoe ? shoeMaterial(m.shoe) : clothMaterial(m, this.ask[m.id].item));
+    const mesh = new THREE.Mesh(g, clothMaterial(m));
     mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.userData.slot = m.id;
     mesh.customDepthMaterial = tuckedDepth(); mesh.customDepthMaterial.side = THREE.DoubleSide;
-    if (old) { this.group.remove(old.mesh); old.mesh.geometry.dispose(); old.mesh.material.dispose(); }
+    if (old) this.bin(old);
     this.group.add(mesh);
-    this.worn[m.id] = { mesh, smoother: sm, key: m.key, fixed: m.fixed, piece: m };
+    this.worn[m.id] = { mesh, smoother: sm, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g, sm.skin) : null };
+    const { cord } = this.worn[m.id]; if (cord) mesh.add(cord.shadow, cord.mesh);
     this.move(m.id, m.x); this.paint(m.id);
     this.still = false;
     this.onworn?.();
@@ -161,15 +174,14 @@ export class Wardrobe {
   move(slot, x) {
     const w = this.worn[slot], p = w.mesh.geometry.getAttribute('position'), n = w.mesh.geometry.getAttribute('normal');
     w.x = x;
-    w.smoother.run(x, p.array); vertexNormals(p.array, w.smoother.skin, n.array); w.smoother.turn(p.array, n.array, CATALOG[this.ask[slot].item.kind].thick || 0.0015);
-    p.needsUpdate = n.needsUpdate = true;
+    w.smoother.run(x, p.array); vertexNormals(p.array, w.smoother.skin, n.array); w.smoother.turn(p.array, n.array, CATALOG[slot].thick);
+    p.needsUpdate = n.needsUpdate = true; w.mesh.geometry.boundingSphere = null;
+    w.cord?.fit(p.array, n.array);
   }
 
   paint(slot) {
-    const { item } = this.ask[slot], w = this.worn[slot];
-    // Shorts are made up differently in denim, so that needs its own material.
-    if (!w.fixed && w.mesh.material.userData.name !== setupOf(item)) { w.mesh.material.dispose(); w.mesh.material = clothMaterial(w.piece, item); }
-    if (w.fixed) w.mesh.material.color.set(item.color); else dye(w.mesh.material, item);
+    const { item } = this.ask[slot], { mesh, cord } = this.worn[slot];
+    dye(mesh.material, item.color); if (cord) dye(cord.mesh.material, item.color, 0.35);
     this.stage.invalidate();
   }
 
@@ -202,5 +214,4 @@ export class Wardrobe {
   grab(slot, at) { this.send({ type: 'grab', id: slot, at }); this.still = false; }
   drag(at) { this.send({ type: 'drag', at }); this.still = false; }
   release() { this.send({ type: 'release' }); this.still = false; }
-  setLift(lift) { this.send({ type: 'lift', lift }); }
 }

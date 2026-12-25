@@ -1,6 +1,5 @@
 // Background thread: cuts garments and runs the cloth, so the page never waits.
 import { measureBody, cutGarment } from './cut.js';
-import { buildShoes, measureFoot } from './shoe.js';
 import { Collider, Garment, World } from './solver.js';
 
 const world = new World();
@@ -28,9 +27,9 @@ function tuck() {
 function settleHems() {
   let changed = false;
   for (const g of world.garments.values()) {
-    if (g.fixed || g.hemmed) continue;
+    if (g.hemmed) continue;
     const drops = [];
-    for (let i = 0; i < g.n; i++) if (g.mesh.tail[i] < 0.012 && Math.abs(g.armW[i]) < 0.05) drops.push(g.shape[i * 3 + 1] - g.x[i * 3 + 1]);
+    for (let i = 0; i < g.n; i++) if (g.mesh.tail[i] < 0.012) drops.push(g.shape[i * 3 + 1] - g.x[i * 3 + 1]);
     drops.sort((a, b) => a - b);
     g.hemmed = changed = true; g.cover = coverage(g.mesh, Math.max(0, drops[drops.length >> 3] || 0));
   }
@@ -68,12 +67,12 @@ const poseInto = (src, arm, out, share = 1) => {
   return out;
 };
 
-function reshape(m, last = true) {
-  body.positions = m.positions; body.posed = m.posed; body.normals = m.normals; body.joints = m.joints; body.top = m.top; angle = body.angle = m.angle;
-  body.collider.move(m.posed, m.normals, body.arm);
+function reshape(m) {
+  body.positions = m.positions; body.posed = m.posed; body.normals = m.normals; body.joints = m.joints; body.top = m.top; angle = body.angle = m.angle; body.bent = m.bent; body.stood = m.stood;
+  body.collider.move(m.posed, m.normals, body.arm, m.joints.crotch[1]);
   tailor = null;
-  world.guard = armGuard();
-  for (const g of world.garments.values()) { g.refit(body); g.hemmed = false; if (g.fixed && last) g.cover = coverage(g.mesh); }
+  world.guard = m.bent ? null : armGuard(); // those slabs are for arms that hang
+  for (const g of world.garments.values()) { g.refit(body); g.hemmed = false; }
 }
 /** How many steps to take between two bodies, so that nothing moves over about a centimetre. */
 function strides(a, b) {
@@ -84,36 +83,35 @@ function strides(a, b) {
 function between(a, b, t) {
   const mix = (p, q) => { const o = new Float32Array(p.length); for (let i = 0; i < o.length; i++) o[i] = p[i] + (q[i] - p[i]) * t; return o; };
   const joints = {}; for (const j in b.joints) joints[j] = a.joints[j].map((v, i) => v + (b.joints[j][i] - v) * t);
-  return { positions: mix(a.positions, b.positions), posed: mix(a.posed, b.posed), normals: mix(a.normals, b.normals), joints, top: a.top + (b.top - a.top) * t, angle: a.angle + (b.angle - a.angle) * t };
+  return { positions: mix(a.positions, b.positions), posed: mix(a.posed, b.posed), normals: mix(a.normals, b.normals), joints, bent: a.bent || b.bent, stood: mix(a.stood, b.stood), top: a.top + (b.top - a.top) * t, angle: a.angle + (b.angle - a.angle) * t };
 }
 
 const handlers = {
   init({ index, arm }) { body = { arm, collider: new Collider(index, arm.length), pose: poseInto }; world.collider = body.collider; },
   body(m) {
+    m.stood ||= m.posed; // the same body before the pose
     const was = body.positions && world.garments.size ? { ...body, angle } : null, steps = was ? strides(was.posed, m.posed) : 1;
     // A slider clicked from one end to the other would jump an arm clean out of its sleeve, so
     // a big change is walked through in small steps, the way a slow drag would do it.
-    for (let k = 1; k < steps; k++) { reshape(between(was, m, k / steps), false); world.step(); world.step(); }
+    for (let k = 1; k < steps; k++) { reshape(between(was, m, k / steps)); world.step(); world.step(); }
     reshape(m);
   },
   dress({ id, key, kind, opts, layer, fabric }) {
     tailor ||= measureBody(body);
     const mesh = cutGarment(tailor, kind, opts), g = new Garment(id, mesh, layer, body);
-    if (g.fixed) g.remake = (b) => { const s = buildShoes(measureFoot(b.positions, b.arm)); g.mesh.covers = s.covers; g.mesh.cutOn = b.positions; return s.position; };
     g.setFabric(fabric); g.key = key; g.cover = coverage(mesh);
     world.garments.set(id, g);
     world.forget(); world.wakeAll();
-    const { index, position, edge, part, head, tail, lay, marks, armLine } = mesh, shoe = g.fixed ? { info: mesh.info, local: mesh.local, long: mesh.long, wide: mesh.wide, throat: mesh.throat, eyes: mesh.eyes, eye: mesh.eye, front: mesh.front } : null;
-    postMessage({ type: 'cut', id, key, index, rest: position, edge, part, head, tail, lay, marks, armLine, shoe, fixed: g.fixed, x: g.x.slice() });
+    const { index, position, edge, head, tail, lay, marks } = mesh;
+    postMessage({ type: 'cut', id, key, index, rest: position, edge, head, tail, lay, marks, x: g.x.slice() });
     tuck();
   },
   undress({ id }) { world.garments.delete(id); world.forget(); world.wakeAll(); tuck(); },
   fabric({ id, fabric }) { world.forget(); world.garments.get(id)?.setFabric(fabric); },
-  lift({ lift }) { world.lift = lift; },
   air({ gust, angle: a }) { world.gust = gust; world.windAngle = a; world.wakeAll(); },
   grab({ id, at }) {
     const g = world.garments.get(id);
-    if (!g || g.fixed) return;
+    if (!g) return;
     const points = [];
     for (let i = 0; i < g.n; i++) { const dx = g.x[i * 3] - at[0], dy = g.x[i * 3 + 1] - at[1], dz = g.x[i * 3 + 2] - at[2], d = Math.hypot(dx, dy, dz); if (d < 0.04) points.push([i, 0.35 * (1 - d / 0.04), dx, dy, dz]); }
     world.grab = { id, at, points }; world.forget(); world.wakeAll();

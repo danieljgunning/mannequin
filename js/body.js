@@ -65,16 +65,27 @@ export class BodyModel {
     this.base = new Float32Array(buf, at + head.base, total * 3);
     this.quads = new Uint16Array(buf, at + head.faces, head.quads * 4);
     this.armBytes = new Uint8Array(buf, at + head.arm, head.vertices * 2);
+    // The bones a pose turns (js/pose.js), and the four each point follows most.
+    this.bones = head.bones; this.follows = new Uint8Array(buf, at + head.follows, head.vertices * 4); this.share = new Uint8Array(buf, at + head.share, head.vertices * 4);
     this.shapes = head.shapes.map((s) => ({
       name: s.name, scale: s.scale, ids: new Uint16Array(buf, at + s.ids, s.count), delta: new Int16Array(buf, at + s.delta, s.count * 3),
     }));
     // The shade that settles in hollows.
     for (const g of ['female', 'male']) { this[`shade-${g}`] = new Uint8Array(buf, at + head[`shade-${g}`], head.fine); }
+    // The crease under her seat, finer than the mesh could hold: how far below it each point is, and how clear it is there.
+    if (head.crease) {
+      const { count, ids, far, base, shapes } = head.crease, read = (o) => new Float32Array(buf, at + o, count * 2);
+      this.crease = { ids: new Uint16Array(buf, at + ids, count), far, base: read(base), shapes: Object.entries(shapes).map(([name, o]) => [name, read(o)]), coarse: new Float32Array(total * 3) };
+    }
     this.coarse = new Float32Array(total * 3);
     this.buildTopology();
     this.positions = new Float32Array(this.count * 3); // before posing
     this.posed = new Float32Array(this.count * 3);
     this.normals = new Float32Array(this.count * 3);
+    this.fold = { curve: [0, 0, 0, 0], clear: 0 }; // the crease, for the skin to draw
+    this.under = { curve: [0, 0, 0, 0], clear: 0 }; // and the fold under her bust
+    this.shown = new Float32Array(this.count * 3); // posed, then bent into the chosen pose: what is drawn
+    this.shownNormals = new Float32Array(this.count * 3);
     this.joints = {};
     // Arm membership, smoothed the same way as the surface: + for left, - for right.
     const arm = new Float32Array(total * 3);
@@ -154,6 +165,7 @@ export class BodyModel {
         P[v] += delta[i * 3] * k; P[v + 1] += delta[i * 3 + 1] * k; P[v + 2] += delta[i * 3 + 2] * k;
       }
     }
+    this.findCrease(w);
     this.fitHead(P, b);
     let low = 1e9, top = -1e9;
     for (let i = 1; i < this.coarseCount * 3; i += 3) { if (P[i] < low) low = P[i]; if (P[i] > top) top = P[i]; }
@@ -162,11 +174,80 @@ export class BodyModel {
     this.jointNames.forEach((n, i) => { const o = (this.coarseCount + i) * 3; this.joints[n] = [P[o], P[o + 1], P[o + 2]]; });
     this.partLegs(P);
     this.subdivide(P, this.positions);
+    this.drawCrease(); this.drawUnder(b.form);
     this.joints.crotch = [...this.positions.subarray(this.crotchAt * 3, this.crotchAt * 3 + 3)]; // goes with the joints to the tailor
     this.angle = this.clear(HANG);
     this.poseInto(this.positions, this.posed);
     vertexNormals(this.posed, this.index, this.normals);
     return this;
+  }
+
+  /** Where the crease under the seat runs on this build. */
+  findCrease(w) {
+    if (!this.crease) return;
+    const { ids, far, base, shapes, coarse: C } = this.crease;
+    for (let i = 0; i < C.length; i += 3) C[i] = far;
+    for (let q = 0; q < ids.length; q++) { C[ids[q] * 3] = base[q * 2]; C[ids[q] * 3 + 1] = base[q * 2 + 1]; }
+    for (const [name, d] of shapes) { const k = w[name] || 0; if (k) for (let q = 0; q < ids.length; q++) { C[ids[q] * 3] += d[q * 2] * k; C[ids[q] * 3 + 1] += d[q * 2 + 1] * k; } }
+  }
+  /** A smooth curve through it, by how far out from the middle: the mesh alone would leave it jagged. */
+  drawCrease() {
+    if (!this.crease) return;
+    const { ids, coarse: C } = this.crease, P = this.positions, M = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]); let clear = 0;
+    for (const v of ids) {
+      const d = C[v * 3], k = C[v * 3 + 1]; if (k < 0.02 || Math.abs(d) > 0.02) continue;
+      const x = Math.abs(P[v * 3]) * 10, w = k * (1 - Math.abs(d) / 0.02), y = P[v * 3 + 1] + d, t = [1, x, x * x, x * x * x, y]; clear = Math.max(clear, k);
+      for (let r = 0; r < 4; r++) for (let c = 0; c < 5; c++) M[r][c] += w * t[r] * t[c];
+    }
+    this.fold.clear = Math.min(1, clear); if (clear) this.fold.curve = this.hollow(this.through(M));
+  }
+  /** That runs along the bottom of the valley, on the thigh. The eye sees the crease higher, in the dark of the hollow, which is
+   *  about half way from there to where the seat turns under most steeply. That is looked for up the skin, column by column. */
+  hollow(low) {
+    const P = this.positions, M = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]), STEP = 0.0025, N = 25, S = 2, at = (x) => { const q = x * 10; return low[0] + q * (low[1] + q * (low[2] + q * low[3])); };
+    this.behind ||= Uint32Array.from({ length: this.count }, (_, v) => v).filter((v) => Math.abs(this.arm[v]) < 0.2 && P[v * 3] > 0 && P[v * 3 + 2] < 0.01);
+    const mid = at(0.08), near = this.behind.filter((v) => Math.abs(P[v * 3 + 1] - mid) < 0.09 && P[v * 3] < 0.17);
+    for (let x = 0.025; x < 0.14; x += 0.01) {
+      const from = at(x) - 0.010, sum = new Float64Array(N), share = new Float64Array(N);
+      for (const v of near) {
+        const a = (P[v * 3] - x) / 0.008; if (a > 2.5 || a < -2.5) continue; const h = (P[v * 3 + 1] - from) / STEP;
+        for (let i = Math.max(0, Math.ceil(h - 6)); i <= Math.min(N - 1, h + 6); i++) { const w = Math.exp(-a * a - (((h - i) * STEP) / 0.006) ** 2); sum[i] += w * P[v * 3 + 2]; share[i] += w; }
+      }
+      // Every slope has a say, the steepest by far the most, so the crease slides and never jumps as the body changes.
+      let all = 0, y = 0, best = 0; for (let i = S; i < N - S; i++) { if (share[i - S] < 1e-3 || share[i + S] < 1e-3) continue; const d = Math.max(0, sum[i - S] / share[i - S] - sum[i + S] / share[i + S]), w = d ** 6; best = Math.max(best, d); all += w; y += w * (from + STEP * i); }
+      if (!all) continue; const q = x * 10, t = [1, q, q * q, q * q * q, y / all + (at(x) - y / all) * 0.45];
+      for (let r = 0; r < 4; r++) for (let c = 0; c < 5; c++) M[r][c] += best * 100 * t[r] * t[c];
+    }
+    return M[0][0] ? this.through(M) : low;
+  }
+  /** The cubic that runs nearest to what was summed up in M. */
+  through(M) {
+    for (let r = 0; r < 4; r++) M[r][r] += 1e-6 + r * r * 2e-4; // as straight as it can be
+    for (let r = 0; r < 4; r++) for (let q = 0; q < 4; q++) if (q !== r) { const f = M[q][r] / M[r][r]; for (let c = r; c < 5; c++) M[q][c] -= f * M[r][c]; }
+    return M.map((m, r) => m[4] / m[r]);
+  }
+  /** The fold under her bust, where its underside meets the ribs. The body bends in there, so it is looked for on the skin
+   *  itself, column by column: the more it bends, the clearer the fold. */
+  drawUnder(form) {
+    const P = this.positions, top = this.joints['l-shoulder'][1], fold = this.under; fold.clear = 0; if (form > 0.5) return;
+    this.front ||= Uint32Array.from({ length: this.count }, (_, v) => v).filter((v) => Math.abs(this.arm[v]) < 0.2 && P[v * 3] > 0 && P[v * 3 + 2] > 0.02);
+    const near = this.front.filter((v) => P[v * 3 + 1] < top - 0.07 && P[v * 3 + 1] > top - 0.26);
+    const M = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]), STEP = 0.0025, FROM = top - 0.225, N = 48, S = 4, mid = [], found = [];
+    for (let x = 0.03; x < 0.125; x += 0.01) {
+      const sum = new Float64Array(N), share = new Float64Array(N);
+      for (const v of near) {
+        const a = (P[v * 3] - x) / 0.009; if (a > 2.5 || a < -2.5) continue; const at = (P[v * 3 + 1] - FROM) / STEP;
+        for (let i = Math.max(0, Math.ceil(at - 6)); i <= Math.min(N - 1, at + 6); i++) { const w = Math.exp(-a * a - (((at - i) * STEP) / 0.006) ** 2); sum[i] += w * P[v * 3 + 2]; share[i] += w; }
+      }
+      const bend = (i) => (share[i - S] > 1e-3 && share[i] > 1e-3 && share[i + S] > 1e-3 ? sum[i - S] / share[i - S] + sum[i + S] / share[i + S] - (2 * sum[i]) / share[i] : 0);
+      // Every bend has a say, the sharpest by far the most, so the fold slides and never jumps as the body changes.
+      let best = 0, all = 0, y = 0; for (let i = S; i < N - S; i++) { const b = Math.max(0, bend(i)), w = b ** 4; best = Math.max(best, b); all += w; y += w * (FROM + STEP * i); }
+      if (x > 0.055 && x < 0.105) mid.push(best); if (all) found.push([x * 10, y / all, best]);
+    }
+    // At the ends it may find the edge of the ribs instead, so what lies far from the middle of the fold counts for little.
+    let level = 0, sum = 0; for (const [q, y, best] of found) if (q > 0.55 && q < 1.05) { level += y * best; sum += best; }
+    for (const [q, y, best] of found) { const t = [1, q, q * q, q * q * q, y], w = best * 100 * Math.exp(-(((y - level / (sum || 1)) / 0.022) ** 4)); for (let r = 0; r < 4; r++) for (let e = 0; e < 5; e++) M[r][e] += w * t[r] * t[e]; }
+    fold.clear = clamp((mid.reduce((a, b) => a + b, 0) / mid.length - 0.003) / 0.012, 0, 1); if (fold.clear) fold.curve = this.through(M);
   }
 
   /** Full thighs press together at the middle instead of passing through each other. */
@@ -229,6 +310,56 @@ export class BodyModel {
   }
 }
 
+
+/** Where the neck, the collarbones and the hollows by the arms are, 0 to 1 at each point: skin that is shaded as one smooth form. */
+export function calmed(body, rest, joints) {
+  const S = joints['l-shoulder'], neck = joints.neck[1], out = new Float32Array(body.count), ease = (v, a, b) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  for (let v = 0; v < body.count; v++) {
+    const x = Math.abs(rest[v * 3]), y = rest[v * 3 + 1], z = rest[v * 3 + 2];
+    const collar = ease(y, S[1] - 0.075, S[1] - 0.025) * (1 - ease(y, neck + 0.055, neck + 0.095)) * (1 - ease(x, S[0] + 0.01, S[0] + 0.06));
+    const pit = Math.exp(-((((x - S[0] + 0.015) / 0.062) ** 2 + ((y - S[1] + 0.085) / 0.100) ** 2) ** 2));
+    const between = z > S[2] ? 0.35 * Math.exp(-((x / 0.045) ** 4)) * ease(y, S[1] - 0.20, S[1] - 0.15) * (1 - ease(y, S[1] - 0.05, S[1])) : 0; // lightly, where the two sides of the bust meet
+    out[v] = Math.max(collar, between, pit * (z > S[2] - 0.09 ? 1 : 0.6));
+  }
+  return out;
+}
+/** Even out which way the skin faces there, so the light runs over it without a line. */
+export function calm(body, N) {
+  const { index: I } = body, k = body.calmed;
+  if (!body.quiet) {
+    const near = new Map(); for (let t = 0; t < I.length; t += 3) for (let e = 0; e < 3; e++) { const a = I[t + e]; if (k[a] < 0.02) continue; if (!near.has(a)) near.set(a, new Set()); near.get(a).add(I[t + (e + 1) % 3]).add(I[t + (e + 2) % 3]); }
+    const start = [0], to = []; for (const s of near.values()) { to.push(...s); start.push(to.length); }
+    body.quiet = { who: Uint32Array.from(near.keys()), start: Uint32Array.from(start), to: Uint32Array.from(to), next: new Float32Array(near.size * 3) };
+  }
+  const { who, start, to, next } = body.quiet;
+  for (let t = 0; t < 14; t++) {
+    for (let i = 0; i < who.length; i++) {
+      const v = who[i] * 3, w = 0.75 * k[who[i]]; let x = 0, y = 0, z = 0; for (let e = start[i]; e < start[i + 1]; e++) { const o = to[e] * 3; x += N[o]; y += N[o + 1]; z += N[o + 2]; }
+      const n = start[i + 1] - start[i]; next[i * 3] = N[v] * (1 - w) + (x / n) * w; next[i * 3 + 1] = N[v + 1] * (1 - w) + (y / n) * w; next[i * 3 + 2] = N[v + 2] * (1 - w) + (z / n) * w;
+    }
+    for (let i = 0; i < who.length; i++) for (let a = 0; a < 3; a++) N[who[i] * 3 + a] = next[i * 3 + a];
+  }
+  for (const v of who) { const o = v * 3, l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1; N[o] /= l; N[o + 1] /= l; N[o + 2] /= l; }
+  return N;
+}
+/** A bent pose can fold the skin through itself at the neck and armpits. Relax it there, found by how far it faces from the even skin round it. */
+export function unfold(body, P, raw, even) {
+  const { who, start, to, next } = body.quiet, n = who.length, w = body.creased ??= new Float32Array(body.count), was = new Float32Array(n); let any = false;
+  for (let i = 0; i < n; i++) { const o = who[i] * 3, d = 1 - raw[o] * even[o] - raw[o + 1] * even[o + 1] - raw[o + 2] * even[o + 2], t = clamp((d - 0.12) / 0.25, 0, 1); w[who[i]] = t * body.calmed[who[i]]; if (t > 0) any = true; }
+  if (!any) return false;
+  for (let t = 0; t < 5; t++) {
+    for (let i = 0; i < n; i++) { let s = w[who[i]]; for (let e = start[i]; e < start[i + 1]; e++) s = Math.max(s, w[to[e]] * 0.85); was[i] = s; }
+    for (let i = 0; i < n; i++) w[who[i]] = was[i];
+  }
+  for (let t = 0; t < 24; t++) {
+    for (let i = 0; i < n; i++) {
+      const v = who[i], o = v * 3, k = 0.7 * w[v]; if (k < 0.01) continue; let x = 0, y = 0, z = 0; for (let e = start[i]; e < start[i + 1]; e++) { const q = to[e] * 3; x += P[q]; y += P[q + 1]; z += P[q + 2]; }
+      const m = start[i + 1] - start[i]; next[i * 3] = P[o] + k * (x / m - P[o]); next[i * 3 + 1] = P[o + 1] + k * (y / m - P[o + 1]); next[i * 3 + 2] = P[o + 2] + k * (z / m - P[o + 2]);
+    }
+    for (let i = 0; i < n; i++) if (0.7 * w[who[i]] >= 0.01) for (let a = 0; a < 3; a++) P[who[i] * 3 + a] = next[i * 3 + a];
+  }
+  return true;
+}
 
 export function vertexNormals(p, index, out) {
   out.fill(0);

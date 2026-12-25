@@ -3,15 +3,20 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
+// three.js softens a shadow with five looks at random, which leaves its edge grainy. Many looks, evenly spread, leave it smooth.
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleavedGradientNoise[^;]*;\s*shadow = \([\s\S]*?\) \* 0\.2;/,
+  'shadow = 0.; for (int i = 0; i < 32; i++) shadow += texture(shadowMap, vec3(shadowCoord.xy + vogelDiskSample(i, 32, 0.) * radius, shadowCoord.z)) * (1. - (float(i) + .5) / 32.) / 16.;');
+
 export const MOODS = {
-  studio: { back: '#e9e9e9', pool: '#ffffff', exposure: 1.0, env: 0.5, key: 66, keyPos: [2.7, 3.7, 2.7], angle: 0.42, fill: 5, rim: 40, beam: 0, shadow: 0.62, ink: '#111111' },
-  spotlight: { back: '#0b0b0b', pool: '#575757', exposure: 1.05, env: 0.16, key: 84, keyPos: [1.2, 4.6, 2.9], angle: 0.27, fill: 0.9, rim: 62, beam: 0.13, shadow: 0.9, ink: '#ffffff' },
+  studio: { back: '#e9e9e9', pool: '#ffffff', exposure: 1.0, env: 0.56, key: 62, keyPos: [2.7, 3.7, 2.7], angle: 0.42, fill: 7, rim: 26, beam: 0, shadow: 0.62, ink: '#111111' },
+  spotlight: { back: '#0b0b0b', pool: '#575757', exposure: 1.05, env: 0.20, key: 80, keyPos: [1.2, 4.6, 2.9], angle: 0.27, fill: 2.2, rim: 44, beam: 0.13, shadow: 0.9, ink: '#ffffff' },
 };
 
 export const VIEWS = {
   front: { target: [0, 0.86, 0], from: [0.0, 0.1, 1], fit: 2.12 },
   side: { target: [0, 0.86, 0], from: [1, 0.08, 0.02], fit: 2.12 },
   back: { target: [0, 0.86, 0], from: [0, 0.1, -1], fit: 2.12 },
+  shoulder: { target: [0, 0.86, 0], from: [0, 0.08, 1], fit: 2.12, turn: 2.48 }, // she turns away on the turntable, so the light still falls on what is seen
   close: { target: [0, 1.22, 0], from: [0.3, 0.08, 1], fit: 1.05 },
 };
 
@@ -95,9 +100,9 @@ export class Stage {
       const l = new THREE.SpotLight('#fff', 1, 0, 0.5, 0.85, 2);
       if (cast) {
         l.castShadow = true;
-        l.shadow.mapSize.set(2048, 2048);
+        l.shadow.mapSize.set(1024, 1024);
         l.shadow.camera.near = 1.5; l.shadow.camera.far = 9;
-        l.shadow.bias = -0.0003; l.shadow.normalBias = 0.012; l.shadow.radius = 6;
+        l.shadow.bias = -0.0003; l.shadow.normalBias = 0.012; l.shadow.radius = 5; // in points of that map: the looks have to lie closer than about two of them, or they show as stripes
       }
       this.scene.add(l, l.target);
       l.target.position.set(0, 0.85, 0);
@@ -160,7 +165,8 @@ export class Stage {
     this.camera.updateProjectionMatrix();
   }
 
-  view(name, instant = false) {
+  /** Move to a view. With `face`, the turntable goes back to where that view wants it too. */
+  view(name, instant = false, face = false) {
     const v = VIEWS[name], s = this.bodyScale, target = new THREE.Vector3(...v.target).multiplyScalar(s);
     const half = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)), room = this.fitScale || 1;
     const dist = Math.min(7, Math.max(v.fit / 2 / half, (v.fit > 1.5 ? 1.15 : 0.8) / 2 / half / this.camera.aspect) * s * room);
@@ -168,11 +174,13 @@ export class Stage {
     this.current = name;
     if (instant || matchMedia('(prefers-reduced-motion: reduce)').matches) {
       this.camera.position.copy(pos); this.controls.target.copy(target); this.controls.update(); this.flight = null;
+      if (face) this.turntable.rotation.y = v.turn || 0;
     } else {
       const from = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target)), to = new THREE.Spherical().setFromVector3(pos.clone().sub(target));
       while (to.theta - from.theta > Math.PI) to.theta -= Math.PI * 2;
       while (to.theta - from.theta < -Math.PI) to.theta += Math.PI * 2;
-      this.flight = { t0: performance.now(), from, to, t1: this.controls.target.clone(), t2: target };
+      const r1 = this.turntable.rotation.y, by = face ? (v.turn || 0) - r1 : 0;
+      this.flight = { t0: performance.now(), from, to, t1: this.controls.target.clone(), t2: target, r1, by: Math.atan2(Math.sin(by), Math.cos(by)) };
     }
     this.invalidate();
   }
@@ -185,6 +193,7 @@ export class Stage {
       const sp = new THREE.Spherical(...['radius', 'phi', 'theta'].map((k) => f.from[k] + (f.to[k] - f.from[k]) * e));
       this.controls.target.lerpVectors(f.t1, f.t2, e);
       this.camera.position.setFromSpherical(sp).add(this.controls.target);
+      if (f.by) this.turntable.rotation.y = f.r1 + f.by * e;
       if (t >= 1) this.flight = null;
       this.dirty = true;
     }

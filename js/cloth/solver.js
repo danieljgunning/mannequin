@@ -8,9 +8,9 @@ const DT = 1 / 60;
 
 // Softness of each kind of link (0 is rigid), plus how it meets air and skin.
 export const FABRICS = {
-  jersey: { stretch: 1.6e-7, shear: 3.2e-6, bend: 7e-6, drag: 0.9, grip: 0.4, weight: 1 },
-  denim: { stretch: 5e-8, shear: 4e-7, bend: 8e-7, drag: 0.5, grip: 0.45, weight: 1.15 },
-  twill: { stretch: 8e-8, shear: 9e-7, bend: 1.8e-6, drag: 0.7, grip: 0.42, weight: 1.05 },
+  cotton: { stretch: 9e-8, shear: 1.4e-6, bend: 2.6e-6, drag: 0.75, grip: 0.42, weight: 1 }, // light, plainly woven
+  crepe: { stretch: 9e-8, shear: 2.4e-6, bend: 3.5e-7, drag: 0.8, grip: 0.36, weight: 1 }, // soft and full of drape
+  rib: { stretch: 6e-7, shear: 3e-6, bend: 1.6e-6, drag: 0.3, grip: 0.6, weight: 0.6 }, // stretchy, and close to the skin
 };
 
 /** Buckets points on a grid so nearby ones can be found quickly. */
@@ -52,11 +52,24 @@ export class Collider {
     this.start = sets; this.list = list;
     this.hash = new Hash(0.034, 16);
   }
-  move(p, n, arm) {
+  move(p, n, arm, crotch = 0) {
     this.p = p; this.n = n; this.arm = arm; this.hash.build(p);
     // The same body without its arms, for cloth that hangs from the trunk.
     this.bare = p.slice(); for (let i = 0; i < arm.length; i++) if (Math.abs(arm[i]) > 0.5) this.bare[i * 3] = 99;
     (this.trunk ||= new Hash(0.034, 16)).build(this.bare);
+    this.span(crotch);
+  }
+  /** What a skirt rests on between the legs: at each height, a straight line from the front of one to the front of the
+   *  other, and the same behind. Eight numbers a level: x and z of the right front, left front, right back, left back. */
+  span(crotch) {
+    const p = this.bare, L = (this.levels = Math.ceil(Math.max(0, crotch - 0.01) / 0.02) + 1), W = (this.web = new Float32Array(L * 8));
+    for (let l = 0; l < L; l++) for (let k = 0; k < 4; k++) W[l * 8 + k * 2 + 1] = k < 2 ? -9 : 9;
+    for (let i = 0; i < p.length; i += 3) {
+      const l = Math.round(p[i + 1] / 0.02); if (l >= L || p[i] > 9) continue;
+      const side = p[i] > 0 ? 2 : 0, f = l * 8 + side, b = f + 4;
+      if (p[i + 2] > W[f + 1]) { W[f] = p[i]; W[f + 1] = p[i + 2]; } if (p[i + 2] < W[b + 1]) { W[b] = p[i]; W[b + 1] = p[i + 2]; }
+    }
+    for (let t = 0; t < 3; t++) { const was = W.slice(); for (let i = 8; i < W.length - 8; i++) if (Math.abs(was[i - 8]) < 5 && Math.abs(was[i]) < 5 && Math.abs(was[i + 8]) < 5) W[i] = (was[i - 8] + 2 * was[i] + was[i + 8]) / 4; }
   }
   /** Walk downhill along the skin from the last known closest point. */
   climb(v, x, y, z, trunk) {
@@ -77,13 +90,12 @@ export class Garment {
     this.id = id; this.mesh = mesh; this.layer = layer;
     this.n = mesh.position.length / 3;
     this.rest = mesh.position.slice();
-    this.fixed = mesh.fixed;
     this.bind(body); this.links();
-    if (mesh.sleeves) { this.refit(body, true); this.lengths(); } // now that neighbours are known, ease the arm into the body
+    if (mesh.sleeves || body.bent) { this.refit(body, true); this.lengths(); } // now that neighbours are known, ease the arm into the body
     this.x = this.target.slice(); this.prev = this.x.slice();
     this.v = new Float32Array(this.n * 3); this.nor = new Float32Array(this.n * 3);
     this.near = new Int32Array(this.n).fill(-1); this.under = new Int32Array(this.n).fill(-1); this.over = new Int32Array(this.n).fill(-1);
-    this.setFabric('jersey'); this.normals();
+    this.setFabric('cotton'); this.normals();
     this.energy = 1; this.calm = 0; this.frame = 0;
   }
 
@@ -130,7 +142,6 @@ export class Garment {
 
   /** The body changed: move the pattern with it and carry the cloth along. */
   refit(body, first = false) {
-    if (this.fixed && !first) { this.rest = this.shape = this.target = this.remake(body); this.wake(); return; }
     const n = this.n, before = this.target?.slice();
     this.place(body);
     const move = this.follow.map((v, i) => v - this.build[i]);
@@ -142,6 +153,8 @@ export class Garment {
     this.hangs = Uint8Array.from(this.armW, (w) => (Math.abs(w) < 0.12 ? 1 : 0));
     this.target ||= new Float32Array(n * 3);
     body.pose(this.shape, this.armW, this.target);
+    // In a pose the cloth goes where the skin beneath it has gone, though it is still cut for the standing body.
+    if (body.bent && this.ea) { const go = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const v = this.tie[i * 3 + k] * 3, t = this.tieW[i * 3 + k]; for (let a = 0; a < 3; a++) go[i * 3 + a] += (body.posed[v + a] - body.stood[v + a]) * t; } this.smooth(go, 14); for (let i = 0; i < n * 3; i++) this.target[i] += go[i]; }
     // Sleeves are set in pointing part of the way down, as on a real shirt, or they stand out like wings.
     this.pattern = this.mesh.sleeves ? body.pose(this.shape, this.armW, new Float32Array(n * 3), 0.86) : this.shape;
     const turned = body.angle - (this.angle ?? body.angle); this.angle = body.angle;
@@ -171,7 +184,6 @@ export class Garment {
   }
 
   links() {
-    if (this.fixed) { this.ea = this.eb = this.pins = new Int32Array(0); this.el = new Float32Array(0); this.diag = this.rim = new Uint8Array(this.n); this.bi = new Int32Array(0); this.bk = new Float32Array(0); this.lengths(); return; }
     const { index } = this.mesh, n = this.n, edges = new Map();
     for (let i = 0; i < index.length; i += 3) for (let e = 0; e < 3; e++) {
       const a = index[i + e], b = index[i + ((e + 1) % 3)], c = index[i + ((e + 2) % 3)], key = a < b ? a * n + b : b * n + a, was = edges.get(key);
@@ -233,7 +245,7 @@ export class Garment {
     if (this.x) this.normals();
   }
 
-  setFabric(name) { this.fabric = FABRICS[name] || FABRICS.jersey; this.wake(); }
+  setFabric(name) { this.fabric = FABRICS[name] || FABRICS.cotton; this.wake(); }
   wake() { this.calm = this.age = 0; this.asleep = false; }
 
   normals() {
@@ -292,7 +304,6 @@ export class Garment {
   }
 
   step(world) {
-    if (this.fixed) { if (!this.asleep) { this.x.set(this.target); this.normals(); (this.hash ||= new Hash(0.034, 14)).build(this.x.subarray(0, this.mesh.solid * 3)); this.asleep = true; this.moved = true; } return; }
     if (this.asleep) return;
     this.moved = true;
     this.look(world);
@@ -384,14 +395,25 @@ export class Garment {
           x[o] += g.nx * k * side; x[o + 1] += g.ny * k;
         }
       }
-      const grip = F.grip, climb = s % 4 === 0;
+      if (this.mesh.open && s % 2 === 0) {
+        const W = body.web, top = body.levels - 1.001;
+        for (let i = 0, o = 0; i < n; i++, o += 3) {
+          const h = x[o + 1] / 0.02; if (h > top + 2 || h < 0) continue;
+          const l = Math.min(h, top), a = (l | 0) * 8, f = l - (l | 0), at = (k) => W[a + k] + (W[a + k + 8] - W[a + k]) * f, X = x[o], Z = x[o + 2];
+          const ax = at(0), bx = at(2), cx = at(4), dx = at(6); if (X < Math.min(ax, cx) || X > Math.max(bx, dx)) continue;
+          const front = at(1) + (at(3) - at(1)) * Math.min(1, Math.max(0, (X - ax) / (bx - ax || 1))) + thick, back = at(5) + (at(7) - at(5)) * Math.min(1, Math.max(0, (X - cx) / (dx - cx || 1))) - thick, fade = 1 - Math.max(0, h - top) / 2;
+          if (Z * 2 > front + back) { if (Z < front && X > ax && X < bx) x[o + 2] += Math.min(0.004, (front - Z) * 0.5) * fade; } else if (Z > back && X > cx && X < dx) x[o + 2] -= Math.min(0.004, (Z - back) * 0.5) * fade;
+        }
+      }
+      const grip = F.grip, climb = s % 4 === 0, open = this.mesh.open;
       for (let i = 0; i < n; i++) {
         const o = i * 3;
         if (near[i] >= 0) {
           if (climb) near[i] = body.climb(near[i], x[o], x[o + 1], x[o + 2], hangs[i]);
           const q = near[i] * 3, nx = bn[q], ny = bn[q + 1], nz = bn[q + 2];
           const d = (x[o] - bp[q]) * nx + (x[o + 1] - bp[q + 1]) * ny + (x[o + 2] - bp[q + 2]) * nz;
-          if (d < thick && d > -0.06) {
+          // A skirt hangs across the gap between the legs, so the inside of a thigh has no say in where it goes.
+          if (d < thick && d > -0.06 && !(open && nx * (bp[q] < 0 ? -1 : 1) < -0.3)) {
             const pen = thick - d;
             x[o] += nx * pen; x[o + 1] += ny * pen; x[o + 2] += nz * pen;
             let tx = x[o] - prev[o], ty = x[o + 1] - prev[o + 1], tz = x[o + 2] - prev[o + 2];
@@ -400,7 +422,7 @@ export class Garment {
             x[o] -= tx * k; x[o + 1] -= ty * k; x[o + 2] -= tz * k;
           }
         }
-        if (x[o + 1] < 0.004 - world.lift) x[o + 1] = 0.004 - world.lift;
+        if (x[o + 1] < 0.004) x[o + 1] = 0.004;
         for (let a = o; a < o + 3; a++) { let d = x[a] - prev[a]; if (d > limit) d = limit; else if (d < -limit) d = -limit; else if (d !== d) { x[a] = target[a]; d = 0; } v[a] = d / dt; if (d === limit || d === -limit) x[a] = prev[a] + d; }
       }
     }
@@ -416,13 +438,13 @@ export class Garment {
 const clampTo = (d) => (d > 0.02 ? 0.02 : d < -0.02 ? -0.02 : d);
 
 export class World {
-  constructor() { this.garments = new Map(); this.spin = 0; this.turn = 0; this.wind = [0, 0, 0]; this.gust = 0; this.time = 0; this.lift = 0; }
+  constructor() { this.garments = new Map(); this.spin = 0; this.turn = 0; this.wind = [0, 0, 0]; this.gust = 0; this.time = 0; }
   list() { return [...this.garments.values()].sort((a, b) => a.layer - b.layer); }
   below(g) { return this.list().filter((q) => q.layer < g.layer && q.hash); }
   above(g) { return this.list().find((q) => q.layer > g.layer && q.hash && q.cover) || null; }
   forget() { for (const g of this.garments.values()) g.rested = null; }
   wakeAll() { for (const g of this.garments.values()) g.wake(); }
-  still() { return !this.grab && !this.gust && Math.abs(this.spin) < 0.01 && this.list().every((g) => g.fixed || g.asleep); }
+  still() { return !this.grab && !this.gust && Math.abs(this.spin) < 0.01 && this.list().every((g) => g.asleep); }
   step() {
     this.time += DT;
     this.firm = Math.abs(this.spin) > 1 || (this.grab && this.garments.size > 1) ? 150 : Math.max(0, (this.firm || 0) - 1);
@@ -431,16 +453,16 @@ export class World {
       this.wind = [Math.sin(a) * s, 0.06 * s * Math.sin(t * 2.3), Math.cos(a) * s];
     } else this.wind = [0, 0, 0];
     const all = this.list();
-    this.heavy = all.reduce((s, g) => s + (g.fixed || g.asleep ? 0 : g.n), 0) > 5500;
+    this.heavy = all.reduce((s, g) => s + (g.asleep ? 0 : g.n), 0) > 5500;
     // After spinning or wind, cloth is drawn back to the way it last hung, so that layers
     // always end up in the right order. If it had not settled yet, it is hung afresh.
     if (Math.abs(this.spin) > 0.3 || this.gust) { this.shaken = true; this.home = 0; } else if (this.grab) this.shaken = false;
     else if (this.shaken) this.home++;
-    const known = all.every((g) => g.fixed || g.rested);
+    const known = all.every((g) => g.rested);
     this.homing = this.shaken && this.home > 15 && (known || this.home < 75) ? Math.min(0.06, (this.home - 15) * 0.0015) : 0;
     this.top = Math.max(...all.map((g) => g.layer));
     this.sleeves = all.some((g) => g.mesh.sleeves);
     for (const g of all) g.step(this);
-    if (all.every((g) => g.fixed || g.asleep) && !this.gust && !this.grab) { this.shaken = false; for (const g of all) if (!g.fixed) g.rested = g.x.slice(); }
+    if (all.every((g) => g.asleep) && !this.gust && !this.grab) { this.shaken = false; for (const g of all) g.rested = g.x.slice(); }
   }
 }

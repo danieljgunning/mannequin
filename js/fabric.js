@@ -28,19 +28,9 @@ const knit = (wales, rows) => (u, v) => {
   const x = u * wales, i = Math.floor(x), side = Math.abs(fr(x) - 0.5) * 2, leg = 1 - (2 * side - 1) ** 2, y = v * rows + side * 0.62, j = Math.floor(y), f = fr(y);
   return [clamp((0.25 + 0.75 * leg) * (0.45 + 0.55 * Math.sin(Math.PI * f))), clamp(0.5 + 0.10 * (rnd(j % rows, 7) - 0.5) + 0.08 * (rnd(i, 1) - 0.5) + 0.25 * (leg - 0.6)), 0, uneven(u, v)];
 };
-/** Leather: rounded pebbles with fine creases between them. */
-const grain = (cells) => {
-  const px = [], py = []; for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) { px.push(rnd(i, j + 40)); py.push(rnd(i + 90, j)); }
-  return (u, v) => {
-    const x = u * cells, y = v * cells, i = Math.floor(x), j = Math.floor(y); let a = 9, b = 9;
-    for (let q = -1; q < 2; q++) for (let p = -1; p < 2; p++) { const c = ((j + q + cells) % cells) * cells + ((i + p + cells) % cells), d = Math.hypot(i + p + px[c] - x, j + q + py[c] - y); if (d < a) { b = a; a = d; } else if (d < b) b = d; }
-    const gap = clamp((b - a) * 2.6); return [soft(gap) * 0.8 + 0.2 * noise(u, v, 60, 60, 2), 0.35 + 0.3 * gap, 0, uneven(u, v)];
-  };
-};
-
-const KINDS = { denim: twill(60, 48, 3, 0.9), twill: twill(96, 72, 2, 0.15), jersey: knit(32, 40), leather: grain(38) };
+const KINDS = { plain: twill(104, 88, 1, 0.3), swim: knit(56, 72) };
 /** How many metres of cloth one picture covers. */
-export const ACROSS = { denim: 0.025, twill: 0.03, jersey: 0.024, leather: 0.036 };
+export const ACROSS = { plain: 0.034, swim: 0.02 };
 const made = {};
 export function fabric(kind) {
   if (made[kind]) return made[kind];

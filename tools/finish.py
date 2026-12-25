@@ -5,11 +5,11 @@ import numpy as np
 class Finish:
     """Worked out on one figure, then used on it and on every change to it. Lengths are the library's decimetres."""
 
-    def __init__(self, lib, person, wide=0.48, calmer=6.5, full=0.07, taut=0.85):
-        self.lib, self.P, self.wide, self.calmer, self.full, self.taut = lib, person, wide, calmer, full, taut
+    def __init__(self, lib, person, wide=0.48, bend=3, calmer=6.5, full=0.07, taut=0.85, flesh=False):
+        self.lib, self.P, self.wide, self.bend, self.calmer, self.full, self.taut = lib, person, wide, bend, calmer, full, taut
         self.near = lib.near
         self.body = {v for f in lib.faces["body"] for v in f}
-        self.steps = [*self.chest(), self.navel(), self.stray(), self.groin()]
+        self.steps = [*([] if flesh else self.chest()), self.navel(), self.stray(), self.groin()]
         self.blank_head()
 
     # --- tools
@@ -54,13 +54,12 @@ class Finish:
         for s in (1, -1):
             side = [v for v in spot if v in self.body and s * self.P[v][0] > 0]
             tip = self.P[side].mean(0)
-            out.append(self.plate({v for v in self.body if np.linalg.norm(self.P[v] - tip) < self.wide and s * self.P[v][0] > 0}))
+            out.append(self.plate({v for v in self.body if np.linalg.norm(self.P[v] - tip) < self.wide and s * self.P[v][0] > 0}, self.bend))
         return out
 
     def navel(self):
         P = self.P
-        mid = [v for v in self.body if abs(P[v][0]) < 0.12 and 0.4 < P[v][1] < 2.4 and P[v][2] > 0.4]
-        dent = max(mid, key=lambda v: np.mean([P[n][2] for n in self.grow({v}, 5) - self.grow({v}, 4)]) - P[v][2])
+        dent = min(self.body, key=lambda v: np.linalg.norm(self.lib.verts[v] - [0, 1.84, 1.36]))  # the same point of the mesh on everyone
         # Wide enough for the fullest belly, where it is deeper and spreads.
         return self.plate({v for v in self.body if np.hypot(*(P[v][:2] - P[dent][:2])) < 0.62 and P[v][2] > 0.2}, bend=2)
 
