@@ -1,0 +1,249 @@
+// The body: two sculpted mannequins and their sliders (tools/form.py), blended and posed at
+// the shoulders, then smoothed with one round of Catmull-Clark subdivision.
+// Metres, facing +z, soles at y = 0, +x on the viewer's right.
+
+export const BODY_DEFAULT = {
+  form: 0, height: 172, weight: 0, muscle: 0,
+  shoulders: 0, bust: 0, ribs: 0, waist: 0, belly: 0, hips: 0, seat: 0,
+  neck: 0, arms: 0, thighs: 0, calves: 0, legs: 0, torso: 0, reach: 0,
+};
+
+/** The mesh holds its arms out to the side, which is how sleeves are cut. This lets them hang. */
+const HANG = -0.56;
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+const step = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+// Every slider has a "more" and a "less" shape on each build, sculpted at the ends of its range
+// (tools/form.py), so a weight of 1 is as far as any body should go.
+const SLIDERS = ['shoulders', 'ribs', 'waist', 'belly', 'hips', 'seat', 'bust', 'neck', 'arms', 'thighs', 'calves'];
+// Flesh does not change in one place alone: each part takes some of its neighbours' change.
+const SHARE = {
+  shoulders: { arms: 0.1 }, ribs: { waist: 0.25, bust: 0.1 }, waist: { belly: 0.25, hips: 0.1 }, belly: { waist: 0.2 },
+  hips: { waist: 0.1, seat: 0.25, thighs: 0.25 }, seat: { hips: 0.25, thighs: 0.15 }, neck: { arms: 0.1, shoulders: 0.1 },
+  arms: { shoulders: 0.15 }, thighs: { hips: 0.3, seat: 0.1, calves: 0.15 }, calves: { thighs: 0.25 },
+};
+/** Rises like x, then eases off so that stacked sliders never add up past the limit. */
+const ease = (x) => x / (1 + x ** 4) ** 0.25;
+
+/** Slider values to amounts of each shape. */
+export function shapeWeights(b) {
+  const w = { male: b.form }, tall = (b.height - 172) / 33;
+  const three = (v) => ({ min: Math.max(0, -v), average: 1 - Math.abs(v), max: Math.max(0, v) }), m = three(b.muscle), k = three(b.weight);
+  // A slim body has less to lose and a full one less room to gain.
+  const lean = Math.min(1, m.min * 0.3 + k.min * 0.7), full = Math.min(1, m.max * 0.4 + k.max * 0.6);
+  const room = (v) => v * (v < 0 ? 1 - 0.55 * lean : 1 - 0.45 * full);
+  const lengths = { legs: ease(b.legs + tall * 0.55), torso: ease(b.torso + tall * 0.1), reach: ease(b.reach + tall * 0.45) };
+  for (const [g, a] of [['female', 1 - b.form], ['male', b.form]]) {
+    for (const i in m) for (const j in k) if (i !== 'average' || j !== 'average') w[`${g}-${i}-${j}`] = a * m[i] * k[j];
+    const both = (name, v) => { w[`${name}-incr-${g}`] = a * Math.max(0, v); w[`${name}-decr-${g}`] = a * Math.max(0, -v); };
+    for (const name of SLIDERS) {
+      let v = b[name];
+      for (const from in SHARE[name]) v += b[from] * SHARE[name][from];
+      both(name, room(ease(v)));
+    }
+    for (const name in lengths) both(name, lengths[name]);
+  }
+  return w;
+}
+
+export class BodyModel {
+  static async load(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('The body file could not be loaded.');
+    return new BodyModel(await res.arrayBuffer());
+  }
+
+  constructor(buf) {
+    const n = new DataView(buf).getUint32(0, true);
+    const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
+    const at = 4 + n;
+    this.coarseCount = head.vertices;
+    this.jointNames = head.joints;
+    const total = head.vertices + head.joints.length;
+    this.base = new Float32Array(buf, at + head.base, total * 3);
+    this.quads = new Uint16Array(buf, at + head.faces, head.quads * 4);
+    this.armBytes = new Uint8Array(buf, at + head.arm, head.vertices * 2);
+    this.shapes = head.shapes.map((s) => ({
+      name: s.name, scale: s.scale, ids: new Uint16Array(buf, at + s.ids, s.count), delta: new Int16Array(buf, at + s.delta, s.count * 3),
+    }));
+    // The shade that settles in hollows.
+    for (const g of ['female', 'male']) { this[`shade-${g}`] = new Uint8Array(buf, at + head[`shade-${g}`], head.fine); }
+    this.coarse = new Float32Array(total * 3);
+    this.buildTopology();
+    this.positions = new Float32Array(this.count * 3); // before posing
+    this.posed = new Float32Array(this.count * 3);
+    this.normals = new Float32Array(this.count * 3);
+    this.joints = {};
+    // Arm membership, smoothed the same way as the surface: + for left, - for right.
+    const arm = new Float32Array(total * 3);
+    for (let i = 0; i < this.coarseCount; i++) { arm[i * 3] = this.armBytes[i * 2] / 255; arm[i * 3 + 1] = this.armBytes[i * 2 + 1] / 255; }
+    const fine = this.subdivide(arm, new Float32Array(this.count * 3));
+    this.arm = new Float32Array(this.count);
+    for (let i = 0; i < this.count; i++) this.arm[i] = clamp(fine[i * 3], 0, 1) - clamp(fine[i * 3 + 1], 0, 1);
+    // The crotch is one point of the mesh, found while the legs stand apart. Looking for the lowest
+    // skin on the centre line later finds the thighs instead, once they touch.
+    const B = this.subdivide(this.base, this.positions), knee = this.base[(this.coarseCount + this.jointNames.indexOf('l-knee')) * 3 + 1];
+    let low = 9;
+    for (let i = 0; i < this.count; i++) if (Math.abs(B[i * 3]) < 0.002 && B[i * 3 + 1] > knee + 0.05 && B[i * 3 + 1] < low) { low = B[i * 3 + 1]; this.crotchAt = i; }
+    low = 9;
+    for (let i = 0; i < this.coarseCount; i++) { const y = this.base[i * 3 + 1]; if (Math.abs(this.base[i * 3]) < 0.002 && y > knee + 0.05 && y < low) { low = y; this.lapAt = i; } }
+  }
+
+  /** Points of the refined mesh: old vertices, then edges, then faces. */
+  buildTopology() {
+    const { quads, coarseCount: V } = this, F = quads.length / 4;
+    const edgeOf = new Map(), ends = [], sides = [];
+    const faceEdges = new Uint32Array(F * 4);
+    for (let f = 0; f < F; f++) for (let k = 0; k < 4; k++) {
+      const a = quads[f * 4 + k], b = quads[f * 4 + ((k + 1) % 4)], key = a < b ? a * 65536 + b : b * 65536 + a;
+      let e = edgeOf.get(key);
+      if (e === undefined) { e = ends.length / 2; edgeOf.set(key, e); ends.push(a, b); sides.push(f, -1); } else sides[e * 2 + 1] = f;
+      faceEdges[f * 4 + k] = e;
+    }
+    const E = ends.length / 2;
+    this.ends = Uint32Array.from(ends); this.sides = Int32Array.from(sides);
+    this.valence = new Float32Array(V); this.rim = new Uint8Array(V);
+    for (let e = 0; e < E; e++) for (const v of [ends[e * 2], ends[e * 2 + 1]]) { this.valence[v]++; if (sides[e * 2 + 1] < 0) this.rim[v] = 1; }
+    this.count = V + E + F;
+    const idx = new Uint32Array(F * 24);
+    let o = 0;
+    for (let f = 0; f < F; f++) for (let k = 0; k < 4; k++) {
+      const v = quads[f * 4 + k], e = V + faceEdges[f * 4 + k], p = V + faceEdges[f * 4 + ((k + 3) % 4)], c = V + E + f;
+      idx.set([v, e, c, v, c, p], o); o += 6;
+    }
+    this.index = idx;
+  }
+
+  subdivide(P, out) {
+    const { quads, ends, sides, valence, rim, coarseCount: V } = this, E = ends.length / 2, F = quads.length / 4;
+    const e0 = V * 3, f0 = (V + E) * 3;
+    out.fill(0, 0, e0);
+    for (let f = 0; f < F; f++) for (let a = 0; a < 3; a++)
+      out[f0 + f * 3 + a] = (P[quads[f * 4] * 3 + a] + P[quads[f * 4 + 1] * 3 + a] + P[quads[f * 4 + 2] * 3 + a] + P[quads[f * 4 + 3] * 3 + a]) / 4;
+    for (let e = 0; e < E; e++) {
+      const i = ends[e * 2], j = ends[e * 2 + 1], s = sides[e * 2], t = sides[e * 2 + 1];
+      for (let a = 0; a < 3; a++) {
+        const sum = P[i * 3 + a] + P[j * 3 + a];
+        out[e0 + e * 3 + a] = t < 0 ? sum / 2 : (sum + out[f0 + s * 3 + a] + out[f0 + t * 3 + a]) / 4;
+        out[i * 3 + a] += sum; out[j * 3 + a] += sum; // 2R, summed over edges
+      }
+    }
+    const Q = (this.faceSum ||= new Float32Array(V * 3)).fill(0);
+    for (let f = 0; f < F; f++) for (let k = 0; k < 4; k++) for (let a = 0; a < 3; a++) Q[quads[f * 4 + k] * 3 + a] += out[f0 + f * 3 + a];
+    for (let v = 0; v < V; v++) {
+      const n = valence[v];
+      for (let a = 0; a < 3; a++) {
+        const i = v * 3 + a;
+        out[i] = rim[v] || !n ? P[i] : (Q[i] / n + out[i] / n + (n - 3) * P[i]) / n;
+      }
+    }
+    return out;
+  }
+
+  shape(b) {
+    const P = this.coarse, w = shapeWeights(b);
+    P.set(this.base);
+    for (const s of this.shapes) {
+      const k = (w[s.name] || 0) * s.scale;
+      if (Math.abs(k) < 1e-12) continue;
+      const { ids, delta } = s;
+      for (let i = 0; i < ids.length; i++) {
+        const v = ids[i] * 3;
+        P[v] += delta[i * 3] * k; P[v + 1] += delta[i * 3 + 1] * k; P[v + 2] += delta[i * 3 + 2] * k;
+      }
+    }
+    this.fitHead(P, b);
+    let low = 1e9, top = -1e9;
+    for (let i = 1; i < this.coarseCount * 3; i += 3) { if (P[i] < low) low = P[i]; if (P[i] > top) top = P[i]; }
+    for (let i = 1; i < P.length; i += 3) P[i] -= low;
+    this.top = top - low;
+    this.jointNames.forEach((n, i) => { const o = (this.coarseCount + i) * 3; this.joints[n] = [P[o], P[o + 1], P[o + 2]]; });
+    this.partLegs(P);
+    this.subdivide(P, this.positions);
+    this.joints.crotch = [...this.positions.subarray(this.crotchAt * 3, this.crotchAt * 3 + 3)]; // goes with the joints to the tailor
+    this.angle = this.clear(HANG);
+    this.poseInto(this.positions, this.posed);
+    vertexNormals(this.posed, this.index, this.normals);
+    return this;
+  }
+
+  /** Full thighs press together at the middle instead of passing through each other. */
+  partLegs(P) {
+    const B = this.base, top = P[this.lapAt * 3 + 1];
+    for (let v = 0, i = 0; v < this.coarseCount; v++, i += 3) {
+      const t = clamp((top - P[i + 1]) / 0.03, 0, 1);
+      if (!t || Math.abs(B[i]) < 1e-4) continue;
+      const s = Math.sign(B[i]), x = P[i] * s, h = clamp(0.5 + (0.5 * (0.004 - x)) / 0.008, 0, 1);
+      P[i] += s * t * (h * (0.004 - x) + 0.008 * h * (1 - h));
+    }
+  }
+
+  shade(form, out) { const F = this['shade-female'], M = this['shade-male']; for (let v = 0; v < this.count; v++) out[v] = (F[v] * (1 - form) + M[v] * form) / 255; return out; }
+
+  /** Heads vary far less than height does, so a short figure needs a relatively larger one. */
+  fitHead(P, b) {
+    const at = (n) => (this.coarseCount + this.jointNames.indexOf(n)) * 3, k = -0.075 * (b.height - 172) / 33;
+    const y0 = P[at('neck') + 1] + 0.02, y1 = P[at('head') + 1], cy = y1, cz = P[at('head') + 2];
+    for (let i = 0; i < P.length; i += 3) {
+      if (P[i + 1] < y0 || Math.abs(P[i]) > 0.14) continue;
+      const s = 1 + k * step(y0, y1, P[i + 1]);
+      P[i] *= s; P[i + 1] = cy + (P[i + 1] - cy) * s; P[i + 2] = cz + (P[i + 2] - cz) * s;
+    }
+  }
+
+  /** Lift the arms just enough that hands and forearms never sink into the hips. */
+  clear(angle) {
+    const P = this.positions, { arm } = this, [sx, sy] = this.joints['l-shoulder'], CELL = 0.02, W = (this.wide ||= new Float32Array(70 * 40));
+    const cell = (y, z) => { const i = Math.floor(y / CELL), k = Math.floor(z / CELL) + 20; return i < 0 || i > 69 || k < 0 || k > 39 ? -1 : i * 40 + k; };
+    W.fill(0);
+    for (let i = 0, v = 0; i < P.length; i += 3, v++) if (P[i] > 0 && arm[v] < 0.02) { const c = cell(P[i + 1], P[i + 2]); if (c >= 0 && P[i] > W[c]) W[c] = P[i]; }
+    const reach = (this.reachList ||= Array.from(arm.keys()).filter((v) => arm[v] > 0.99 && v % 3 === 0));
+    const hits = (t) => {
+      const c = Math.cos(t), s = Math.sin(t);
+      for (const v of reach) {
+        const x = P[v * 3] - sx, y = P[v * 3 + 1] - sy;
+        if (x * x + y * y < 0.045) continue; // near the shoulder, arm and side may touch
+        const q = cell(sy + x * s + y * c, P[v * 3 + 2]);
+        if (q >= 0 && W[q] && sx + x * c - y * s < W[q] + 0.026) return true;
+      }
+      return false;
+    };
+    if (!hits(angle)) return angle;
+    let lo = angle, hi = angle;
+    do { lo = hi; hi += 0.08; } while (hits(hi) && hi < 0.6);
+    for (let i = 0; i < 5; i++) { const mid = (lo + hi) / 2; if (hits(mid)) lo = mid; else hi = mid; }
+    return hi;
+  }
+
+  poseInto(src, out) {
+    const [sx, sy] = this.joints['l-shoulder'], { arm, angle } = this;
+    for (let i = 0; i < this.count; i++) {
+      const w = arm[i], o = i * 3;
+      out[o + 2] = src[o + 2];
+      if (w === 0) { out[o] = src[o]; out[o + 1] = src[o + 1]; continue; }
+      const c = Math.cos(angle * w), s = Math.sin(angle * w), px = w > 0 ? sx : -sx, x = src[o] - px, y = src[o + 1] - sy;
+      out[o] = px + x * c - y * s; out[o + 1] = sy + x * s + y * c;
+    }
+  }
+}
+
+
+export function vertexNormals(p, index, out) {
+  out.fill(0);
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i] * 3, b = index[i + 1] * 3, c = index[i + 2] * 3;
+    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+    const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    out[a] += nx; out[a + 1] += ny; out[a + 2] += nz;
+    out[b] += nx; out[b + 1] += ny; out[b + 2] += nz;
+    out[c] += nx; out[c + 1] += ny; out[c + 2] += nz;
+  }
+  for (let i = 0; i < out.length; i += 3) {
+    const l = Math.sqrt(out[i] * out[i] + out[i + 1] * out[i + 1] + out[i + 2] * out[i + 2]) || 1;
+    out[i] /= l; out[i + 1] /= l; out[i + 2] /= l;
+  }
+  return out;
+}

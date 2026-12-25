@@ -1,0 +1,189 @@
+/* Greyscale throughout. The clothes supply every bit of colour on the page. */
+:root {
+  --back: #e6e6e6; --ink: #111; --soft: #4f4f4f; --rule: #9b9b9b; --word: #d3d3d3; --press: #111; --on-press: #fff; --veil: rgb(230 230 230 / .86);
+  --edge: clamp(16px, 2.6vw, 44px);
+  color-scheme: light;
+}
+[data-mood="spotlight"] {
+  --back: #0a0a0a; --ink: #f4f4f4; --soft: #a2a2a2; --rule: #5d5d5d; --word: #1d1d1d; --press: #f4f4f4; --on-press: #0a0a0a; --veil: rgb(10 10 10 / .82);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; min-width: 0; }
+html, body { height: 100%; }
+body { background: var(--back); color: var(--ink); font: 400 15px/1.4 Archivo, "Helvetica Neue", Arial, sans-serif; overflow: hidden; transition: background-color .6s, color .6s; -webkit-font-smoothing: antialiased; }
+button, input, textarea { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; text-align: start; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
+[hidden] { display: none !important; }
+
+/* --- Studio --- */
+#stage { position: fixed; inset: 0; overflow: hidden; }
+#stage canvas { position: absolute; inset: 0; display: block; z-index: 1; touch-action: none; cursor: grab; opacity: 0; transition: opacity .9s; }
+.ready #stage canvas { opacity: 1; }
+#stage canvas:active, #stage.pulling canvas { cursor: grabbing; }
+#stage.placing canvas { cursor: crosshair; }
+#stage.over-ink canvas { cursor: move; }
+#stage.over-ring canvas { cursor: ew-resize; }
+#word { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; color: var(--word); transition: color .6s; user-select: none; }
+#word span { display: block; font-size: calc(var(--size, 30) * 1px); line-height: .8; letter-spacing: -.045em; white-space: nowrap; margin-top: -9vh; font-weight: var(--w, 500); font-stretch: calc(var(--s, 96) * 1%); transition: font-weight .35s, font-stretch .35s; }
+#lines { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+#lines path { fill: none; stroke: var(--ink); stroke-width: 1; opacity: .38; transition: opacity .15s; }
+#lines circle { fill: var(--ink); }
+#lines .on path { opacity: 1; }
+#loading { position: absolute; left: 50%; bottom: 14%; translate: -50% 0; color: var(--soft); }
+.ready #loading { display: none; }
+
+/* --- Top --- */
+header { position: fixed; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: flex-start; padding: clamp(14px, 2.6vh, 28px) var(--edge) 0; pointer-events: none; z-index: 3; }
+header > * { pointer-events: auto; }
+#tabs { display: flex; gap: clamp(14px, 1.7vw, 28px); }
+#tabs button { font-size: clamp(24px, 2.3vw, 36px); line-height: 1; letter-spacing: -.02em; font-weight: 250; color: var(--soft); padding: 8px 0; transition: font-weight .25s, color .25s; }
+#tabs button:hover { color: var(--ink); }
+#tabs [aria-selected="true"] { font-weight: 800; color: var(--ink); }
+#tools { display: flex; gap: 22px; padding-top: 12px; }
+#tools button, #views button { color: var(--soft); padding: 6px 0; }
+#tools button:hover, #views button:hover { color: var(--ink); }
+#views { position: fixed; right: var(--edge); bottom: calc(clamp(14px, 2.6vh, 26px) + env(safe-area-inset-bottom, 0px)); display: flex; gap: 18px; z-index: 3; }
+#views [aria-pressed="true"] { color: var(--ink); font-weight: 700; }
+
+/* --- Controls round the figure --- */
+#sheet { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+#left, #right { position: absolute; top: clamp(84px, 12.5vh, 122px); bottom: clamp(120px, 17vh, 160px); width: clamp(190px, 17.5vw, 268px); display: flex; flex-direction: column; overflow: hidden auto; scrollbar-width: none; pointer-events: auto; padding: 4px; }
+#left { left: calc(var(--edge) - 4px); }
+#right { right: calc(var(--edge) - 4px); }
+[data-tab="clothes"] :is(#left, #right), [data-tab="tattoos"] :is(#left, #right) { bottom: 58px; padding-bottom: 30px; mask-image: linear-gradient(#000 calc(100% - 30px), transparent); }
+[data-tab="body"] :is(#left, #right) { justify-content: space-between; pointer-events: none; }
+[data-tab="body"] :is(#left, #right) > * { pointer-events: auto; }
+#foot label, #foot .name { white-space: nowrap; }
+#foot { position: absolute; left: 0; right: 0; bottom: clamp(48px, 8vh, 70px); display: flex; justify-content: center; align-items: flex-end; gap: clamp(18px, 2.6vw, 44px); padding: 0 var(--edge); }
+#foot > * { pointer-events: auto; }
+#foot .tape { width: clamp(120px, 13vw, 190px); }
+#foot .hint { color: var(--soft); max-width: 34ch; text-wrap: balance; }
+
+/* Zoomed in, the figure passes behind the controls, so back them. */
+@media (min-width: 821px) {
+  .near #foot > *, .near #views { background: var(--veil); padding: 8px 12px; }
+  .near :is(#left, #right) > * { background: var(--veil); }
+  .near #views { margin: -8px -12px; }
+}
+
+/* A slider drawn as a ruler */
+.tape { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 10px; cursor: default; }
+.tape .name { color: var(--soft); transition: color .15s; }
+.tape output { font-size: 25px; line-height: 1; font-weight: 600; font-stretch: 75%; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.tape output small { font-size: 13px; font-weight: 400; color: var(--soft); margin-inline-start: 3px; }
+.tape input { --thumb: 3px; grid-column: 1 / -1; appearance: none; width: 100%; height: 30px; margin: 0; background: none; cursor: ew-resize; touch-action: pan-y; }
+.tape input::-webkit-slider-runnable-track { height: 22px; background: var(--ruler); }
+.tape input::-moz-range-track { height: 22px; background: var(--ruler); }
+.tape {
+  --ruler:
+    linear-gradient(var(--soft), var(--soft)) calc(var(--rest-at, 50%)) 100% / 1px 14px no-repeat,
+    repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 1px calc((100% - 1px) / 8)) 0 100% / 100% 10px no-repeat,
+    repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 1px calc((100% - 1px) / 40)) 0 100% / 100% 5px no-repeat;
+}
+.tape input { --rest-at: calc(var(--rest, .5) * 100%); }
+.tape input::-webkit-slider-thumb { appearance: none; width: var(--thumb); height: 22px; background: var(--ink); border: 0; border-radius: 0; transition: transform .12s; transform-origin: bottom; }
+.tape input::-moz-range-thumb { width: var(--thumb); height: 22px; background: var(--ink); border: 0; border-radius: 0; }
+.tape:hover .name, .tape:focus-within .name { color: var(--ink); }
+.tape input:hover::-webkit-slider-thumb, .tape input:active::-webkit-slider-thumb { transform: scale(1.7, 1.25); }
+#right .tape + .tape { margin-top: 12px; }
+[data-tab="body"] #right .tape + .tape { margin-top: 0; }
+
+/* Lists and choices */
+h2 { font-size: 15px; font-weight: 400; color: var(--soft); margin: 0 0 4px; }
+h3 { font-size: clamp(27px, 2.5vw, 38px); line-height: 1; font-weight: 800; letter-spacing: -.025em; margin-bottom: 14px; text-wrap: balance; }
+.group + .group { margin-top: clamp(14px, 2.6vh, 26px); }
+.rack button { display: flex; align-items: center; width: 100%; font-size: 21px; line-height: 1.12; padding: 4px 0; font-weight: 300; letter-spacing: -.01em; transition: font-weight .2s; }
+.rack button:hover { font-weight: 550; }
+.rack [aria-pressed="true"] { font-weight: 750; }
+.rack .dye { width: 0; height: 15px; background: var(--c); transition: width .25s, margin .25s; }
+.rack [aria-pressed="true"] .dye { width: 15px; margin-inline-end: 9px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.chip { color: var(--soft); padding: 5px 0; border-bottom: 2px solid transparent; }
+[data-tab="tattoos"] #left .chips { column-gap: 12px; }
+.chip:hover { color: var(--ink); }
+.chip[aria-pressed="true"] { color: var(--ink); font-weight: 700; border-color: var(--ink); }
+.swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0; }
+.swatch { aspect-ratio: 1; background: var(--c); position: relative; }
+.swatch:focus-visible { z-index: 1; }
+.swatch[aria-pressed="true"]::after { content: ""; position: absolute; inset: 5px; border: 2px solid #fff; outline: 1px solid #111; }
+.custom { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; color: var(--soft); padding-top: 8px; cursor: pointer; }
+.custom input { width: 44px; height: 22px; padding: 0; border: 0; background: none; cursor: pointer; }
+.inks { grid-template-columns: repeat(4, 34px); }
+.btn { padding: 10px 16px; border: 1px solid var(--ink); font-weight: 600; text-align: center; }
+.btn:hover { background: var(--ink); color: var(--back); }
+.btn.primary { background: var(--press); color: var(--on-press); }
+.btn.primary:hover { opacity: .82; }
+.btn:disabled { opacity: .35; pointer-events: none; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.plain { color: var(--soft); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; padding: 6px 0; }
+.plain:hover { color: var(--ink); }
+.note { color: var(--soft); text-wrap: pretty; }
+.error { font-weight: 700; }
+.check { display: flex; gap: 9px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+.check input { appearance: none; flex: none; width: 17px; height: 17px; margin: 2px 0 0; border: 1.5px solid var(--ink); }
+.check input:checked { background: var(--ink); box-shadow: inset 0 0 0 3px var(--back); }
+
+/* Tattoos */
+.flash { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 8px; }
+.flash button { aspect-ratio: 1; padding: 9%; transition: background-color .15s; }
+.flash canvas, .thumb canvas { width: 100%; height: 100%; display: block; }
+[data-mood="spotlight"] :is(.flash, .thumb) canvas { filter: invert(1); }
+.flash button:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.flash [aria-pressed="true"], .flash [aria-pressed="true"]:hover { background: var(--ink); }
+.flash [aria-pressed="true"] canvas { filter: invert(1); }
+[data-mood="spotlight"] .flash [aria-pressed="true"] canvas { filter: none; }
+textarea { width: 100%; margin: 10px 0 8px; padding: 10px; font-size: 18px; border: 1px solid var(--rule); background: none; resize: vertical; }
+.pad { width: 100%; aspect-ratio: 1; margin: 10px 0 6px; background: #fff; touch-action: none; cursor: crosshair; display: block; }
+.placed { list-style: none; padding: 0; margin-bottom: 14px; }
+.placed button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 3px 0; font-size: 18px; font-weight: 300; }
+.placed [aria-pressed="true"] { font-weight: 750; }
+.thumb { width: 38px; height: 38px; flex: none; }
+.file { display: block; cursor: pointer; margin: 10px 0; }
+.file input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.file:focus-within { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+#toast { position: fixed; left: 50%; bottom: calc(clamp(120px, 17vh, 160px) + 6px); translate: -50% 0; z-index: 9; background: var(--press); color: var(--on-press); padding: 12px 18px; display: flex; gap: 18px; max-width: min(92vw, 460px); }
+#toast button { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; flex: none; }
+
+@media (max-height: 760px) and (min-width: 821px) {
+  .tape output { font-size: 20px; }
+  .tape input { height: 24px; }
+  .rack button { font-size: 18px; }
+}
+
+/* --- Phone and narrow panes: figure on top, controls underneath --- */
+@media (max-width: 820px) {
+  :root { --view: 52svh; }
+  body { overflow: hidden; }
+  #stage { inset: 0 0 auto; height: var(--view); }
+  #word span { margin-top: -2vh; }
+  #lines { display: none; }
+  header { padding-top: max(10px, env(safe-area-inset-top, 0px)); }
+  #tools { flex-direction: column; align-items: flex-end; gap: 0; padding-top: 4px; }
+  #tools button { padding: 7px 0; }
+  #tabs { flex-direction: column; gap: 0; }
+  #views { top: calc(var(--view) - 40px); bottom: auto; left: 0; right: 0; justify-content: center; }
+  #sheet { inset: var(--view) 0 0; overflow: hidden auto; display: flex; flex-direction: column; gap: 22px; padding: 18px var(--edge) calc(28px + env(safe-area-inset-bottom, 0px)); pointer-events: auto; border-top: 1px solid var(--rule); background: var(--back); transition: background-color .6s; }
+  #left, #right, #foot { mask-image: none !important; padding: 0 !important; }
+  #left, #right, #foot { position: static; width: auto; overflow: visible; flex: none; display: block; padding: 0; }
+  #foot { order: -1; }
+  [data-tab="body"] :is(#left, #right, #foot) { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 22px; }
+  [data-tab="body"] #foot > .tape:first-child { grid-column: 1 / -1; width: auto; }
+  [data-tab="clothes"] #foot, [data-tab="tattoos"] #foot { order: 3; }
+  #foot .tape { width: auto; }
+  .tape input { height: 38px; }
+  .rack { display: grid; grid-template-columns: 1fr 1fr; column-gap: 22px; }
+  .rack h2 { grid-column: 1 / -1; }
+  .rack button { padding: 9px 0; }
+  /* One swipeable rail, so the settings for what you pick stay in sight. */
+  [data-tab="clothes"] #left { display: flex; flex-direction: row; gap: 22px; overflow-x: auto; margin: 0 calc(-1 * var(--edge)); padding: 0 var(--edge) !important; }
+  [data-tab="clothes"] .rack { display: contents; }
+  [data-tab="clothes"] .rack h2 { display: none; }
+  [data-tab="clothes"] .rack button { width: auto; flex: none; white-space: nowrap; }
+  .flash { grid-template-columns: repeat(4, 1fr); }
+  .chip { padding: 9px 0; }
+  .pad { max-width: 340px; }
+  #toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: max-content; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
