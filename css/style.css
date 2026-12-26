@@ -51,10 +51,10 @@ header > * { pointer-events: auto; }
 [data-tab="clothes"] :is(#left, #right), [data-tab="tattoos"] :is(#left, #right) { bottom: 58px; padding-bottom: 30px; mask-image: linear-gradient(#000 calc(100% - 30px), transparent); }
 [data-tab="body"] :is(#left, #right) { justify-content: space-between; pointer-events: none; }
 [data-tab="body"] :is(#left, #right) > * { pointer-events: auto; }
-#foot label, #foot .name { white-space: nowrap; }
+#foot .name { white-space: nowrap; }
 #foot { position: absolute; left: 0; right: 0; bottom: clamp(48px, 8vh, 70px); display: flex; justify-content: center; align-items: flex-end; gap: clamp(18px, 2.6vw, 44px); padding: 0 var(--edge); }
 #foot > * { pointer-events: auto; }
-#foot :is(.tape, .pair) { width: clamp(120px, 13vw, 190px); }
+#foot :is(.tape, .pair) { width: clamp(140px, 14.5vw, 210px); }
 #foot .hint { color: var(--soft); max-width: 34ch; text-wrap: balance; }
 
 /* Zoomed in, the figure passes behind the controls, so back them. */
@@ -64,25 +64,35 @@ header > * { pointer-events: auto; }
   .near :is(#views, #poses) { margin: -8px -12px; }
 }
 
-/* A slider drawn as a ruler */
-.tape { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 10px; cursor: default; }
-.tape .name { color: var(--soft); transition: color .15s; }
+/* A slider: a line filled in from where it starts, a round handle, and a button at each end */
+.tape { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 0 8px; cursor: default; }
+.tape .name { color: var(--ink); white-space: nowrap; }
 .tape output { font-size: 25px; line-height: 1; font-weight: 600; font-stretch: 75%; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .tape output small { font-size: 13px; font-weight: 400; color: var(--soft); margin-inline-start: 3px; }
-.tape input { --thumb: 3px; grid-column: 1 / -1; appearance: none; width: 100%; height: 30px; margin: 0; background: none; cursor: ew-resize; touch-action: pan-y; }
-.tape input::-webkit-slider-runnable-track { height: 22px; background: var(--ruler); }
-.tape input::-moz-range-track { height: 22px; background: var(--ruler); }
+.tape .back { justify-self: start; font-size: 13px; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; visibility: hidden; }
+.tape .back.on { visibility: visible; }
+.tape .back:hover { color: var(--ink); }
+.line { --tall: 30px; --knob: 18px; grid-column: 1 / -1; display: grid; grid-template-columns: 26px 1fr 26px; align-items: center; }
+.step { height: var(--tall); font-size: 21px; line-height: 1; font-weight: 400; text-align: center; color: var(--soft); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.step:first-child { text-align: start; }
+.step:last-child { text-align: end; }
+.step:hover { color: var(--ink); font-weight: 700; }
+.step:disabled { opacity: .3; pointer-events: none; }
 .tape input {
-  --rest-at: calc(var(--rest, .5) * 100%);
-  --ruler:
-    linear-gradient(var(--soft), var(--soft)) var(--rest-at) 100% / 1px 14px no-repeat,
-    repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 1px calc((100% - 1px) / 8)) 0 100% / 100% 10px no-repeat,
-    repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 1px calc((100% - 1px) / 40)) 0 100% / 100% 5px no-repeat;
+  --run: (100% - var(--knob)); --half: calc(var(--knob) / 2); --a: calc(var(--half) + var(--from, 0) * var(--run)); --b: calc(var(--half) + var(--to, 0) * var(--run)); --r: calc(var(--half) + var(--rest, .5) * var(--run));
+  appearance: none; width: 100%; height: var(--tall); margin: 0; cursor: pointer; touch-action: pan-y;
+  background:
+    linear-gradient(90deg, transparent var(--a), var(--ink) var(--a) var(--b), transparent var(--b)) 0 50% / 100% 4px no-repeat,
+    linear-gradient(90deg, transparent calc(var(--r) - 1px), var(--ink) calc(var(--r) - 1px) calc(var(--r) + 1px), transparent calc(var(--r) + 1px)) 0 50% / 100% 12px no-repeat,
+    linear-gradient(var(--rule), var(--rule)) 50% 50% / calc(100% - var(--knob) + 4px) 4px no-repeat;
 }
-.tape input::-webkit-slider-thumb { appearance: none; width: var(--thumb); height: 22px; background: var(--ink); border: 0; border-radius: 0; transition: transform .12s; transform-origin: bottom; }
-.tape input::-moz-range-thumb { width: var(--thumb); height: 22px; background: var(--ink); border: 0; border-radius: 0; }
-.tape:hover .name, .tape:focus-within .name { color: var(--ink); }
-.tape input:hover::-webkit-slider-thumb, .tape input:active::-webkit-slider-thumb { transform: scale(1.7, 1.25); }
+.tape input::-webkit-slider-runnable-track { height: var(--tall); background: none; }
+.tape input::-moz-range-track { height: var(--tall); background: none; }
+.tape input::-webkit-slider-thumb { appearance: none; width: var(--knob); height: var(--knob); margin-top: calc((var(--tall) - var(--knob)) / 2); background: var(--ink); border: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--back); cursor: grab; transition: transform .12s; }
+.tape input::-moz-range-thumb { width: var(--knob); height: var(--knob); background: var(--ink); border: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--back); cursor: grab; }
+.tape input:hover::-webkit-slider-thumb { transform: scale(1.15); }
+.tape input:active::-webkit-slider-thumb { transform: scale(1.25); cursor: grabbing; }
+.tape input:focus-visible { outline-offset: 0; }
 /* One button in two halves */
 .pair .name { display: block; color: var(--soft); margin-bottom: 1px; }
 .halves { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--ink); }
@@ -161,7 +171,7 @@ textarea { width: 100%; margin: 10px 0 8px; padding: 10px; font-size: 18px; bord
 
 @media (max-height: 760px) and (min-width: 821px) {
   .tape output { font-size: 20px; }
-  .tape input { height: 24px; }
+  .line { --tall: 24px; --knob: 16px; }
   .rack button { font-size: 18px; }
 }
 
@@ -184,7 +194,9 @@ textarea { width: 100%; margin: 10px 0 8px; padding: 10px; font-size: 18px; bord
   [data-tab="body"] #foot > .pair { grid-column: 1 / -1; width: auto; }
   [data-tab="clothes"] #foot, [data-tab="tattoos"] #foot { order: 3; }
   #foot .tape { width: auto; }
-  .tape input { height: 38px; }
+  .line { --tall: 44px; --knob: 24px; grid-template-columns: 34px 1fr 34px; }
+  .step { font-size: 25px; }
+  .tape .back { padding: 6px 0; margin: -6px 0; }
   .rack { display: grid; grid-template-columns: 1fr 1fr; column-gap: 22px; }
   .rack h2 { grid-column: 1 / -1; }
   .rack button { padding: 9px 0; }
@@ -200,4 +212,6 @@ textarea { width: 100%; margin: 10px 0 8px; padding: 10px; font-size: 18px; bord
   .pad { max-width: 340px; }
   #toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: max-content; }
 }
+/* On a phone a slider gets the whole width, or there is too little of it for a thumb. */
+@media (max-width: 520px) { [data-tab="body"] :is(#left, #right, #foot) { grid-template-columns: 1fr; gap: 8px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }

@@ -13,7 +13,10 @@ import { Bikini } from './bikini.js';
 import { Boots } from './boots.js';
 import { Loafers } from './loafers.js';
 import { Runners } from './runners.js';
+import { Zips } from './zips.js';
 import { Socks } from './socks.js';
+import { HighTops } from './hightops.js';
+import { Mask } from './mask.js';
 import { POSES } from './pose.js';
 import { h, tape, chips, pair, swatches, check, toast, signed, percent } from './ui.js';
 
@@ -24,7 +27,7 @@ const save = () => saveLook(look, () => toast('This browser would not store your
 
 const DYES = {
   Vermilion: '#d9230f', Marigold: '#f0a30a', Emerald: '#0a7f55', Cobalt: '#1546c8', Violet: '#5b2fb5', Fuchsia: '#d81f78',
-  Rust: '#a8441b', Sand: '#cdb58c', Olive: '#5f6426', Sky: '#7db4dc', Lilac: '#b7a2dd', Blush: '#efaea6',
+  Rust: '#a8441b', Sand: '#cdb58c', Olive: '#5f6426', Sky: '#7db4dc', Lilac: '#b7a2dd', Rose: '#e4a3c2',
   White: '#f2f2f0', Stone: '#b3b0a8', Slate: '#565b63', Navy: '#1b2747', Wine: '#5d1224', Black: '#141414',
 };
 const INKS = { Black: '#0b0b0b', Grey: '#5a5a5a', Pale: '#a8a8a8', White: '#f6f6f6' };
@@ -37,7 +40,7 @@ const RIGHT = { neck: 'Neck', arms: 'Upper arm', reach: 'Arm length', thighs: 'T
 let calls = [];
 
 const cm = (key) => () => `${man.sizes[key].cm.toFixed(key === 'height' ? 0 : 1).replace(/\.0$/, '')}`;
-function sized(el, key) { const out = el.querySelector('output'); el.size = () => { out.replaceChildren(cm(key)(), h('small', {}, 'cm')); }; el.size(); return el; }
+function sized(el, key) { const out = el.querySelector('output'); el.size = () => { out.replaceChildren(cm(key)(), h('small', {}, 'cm')); el.input.setAttribute('aria-valuetext', `${cm(key)()} cm`); }; el.size(); return el; }
 
 // The bikini comes off before the body turns into his: it is not cut for him, and his clothes need skin it no longer presses.
 function reform() {
@@ -110,11 +113,12 @@ function clothesSheet() {
   const now = on(); if (!now.includes(picked)) picked = now[0] ?? kinds()[0];
   const k = picked, def = CATALOG[k], it = now.includes(k) && look.clothes[k], again = () => { dress(); openTab('clothes'); };
   const RAIL = 'The rail', section = (q) => CATALOG[q].section || RAIL;
-  const racks = [...new Set(kinds().map(section))].map((name) => h('div', { class: 'group rack', role: 'group', 'aria-label': name }, h('h2', {}, name), kinds().filter((q) => section(q) === name).map((q) => { const worn = now.includes(q); return h('button', { type: 'button', 'aria-pressed': String(worn), ...(worn && q === k && { 'aria-current': 'true' }), 'data-kind': q, '--c': worn ? look.clothes[q].color : 'none', onclick: () => { if (!worn) putOn(q); picked = q; again(); if (closeUp() !== stage.current && /close|feet/.test(stage.current)) lookFrom('close'); } }, h('span', { class: 'dye' }), CATALOG[q].name); })));
+  const racks = [...new Set(kinds().map(section))].map((name) => h('div', { class: 'group rack', role: 'group', 'aria-label': name }, h('h2', {}, name), kinds().filter((q) => section(q) === name).map((q) => { const worn = now.includes(q); return h('button', { type: 'button', 'aria-pressed': String(worn), ...(worn && q === k && { 'aria-current': 'true' }), 'data-kind': q, '--c': worn ? look.clothes[q].color : 'none', onclick: () => { if (!worn) putOn(q); picked = q; again(); if (closeUp() !== stage.current && /close|feet|head/.test(stage.current)) lookFrom('close'); } }, h('span', { class: 'dye' }), CATALOG[q].name); })));
   const cut = (key) => (v) => { it[key] = v; clearTimeout(cut.t); cut.t = setTimeout(dress, 120); };
   const right = !it ? [h('h3', {}, 'Nothing on'), h('p', { class: 'note' }, 'Pick something from the rail to dress the mannequin.')] : [
     h('h3', {}, def.name),
     h('div', { class: 'group' }, swatches({ label: 'Colour', colors: DYES, value: it.color, onpick: (c) => { it.color = c; dress(); $('left').querySelector(`[data-kind="${k}"]`)?.style.setProperty('--c', c); stage.invalidate(); } })),
+    def.hood && h('div', { class: 'group' }, pair({ label: 'Hood', options: { down: 'Down', up: 'Up' }, value: it.up ? 'up' : 'down', onpick: (v) => { it.up = v === 'up'; dress(); } })),
     def.cloth && h('div', { class: 'group' }, tape({ label: 'Length', value: it.length, min: 0, max: 1, rest: def.length, show: percent, oninput: cut('length') }),
       tape({ label: 'Looseness', value: it.fit, min: 0, max: 1, rest: def.fit, show: percent, oninput: cut('fit') })),
     h('div', { class: 'group' }, h('button', { type: 'button', class: 'plain', onclick: () => { lately[k] = it; delete look.clothes[k]; again(); toast(`${def.name} taken off.`, { label: 'Undo', run: () => { look.clothes[k] = it; for (const q of on()) if (clash(q, k)) delete look.clothes[q]; picked = k; again(); } }); } }, 'Take it off')),
@@ -258,7 +262,7 @@ function tattooSheet() {
         look.tattoos.length > 1 && h('button', { type: 'button', class: 'plain', onclick: () => swapTattoos([], 'All tattoos removed.') }, 'Remove them all')),
       t && h('div', { class: 'group' },
         tape({ label: 'Size', value: t.size, min: 2, max: 45, step: 0.5, rest: 12, show: (v) => `${v} cm`, oninput: edit('size') }),
-        tape({ label: 'Turn', value: Math.round((t.rot * 180) / Math.PI), min: -180, max: 180, step: 1, rest: 0, show: (v) => `${v}°`, oninput: (v) => edit('rot')((v * Math.PI) / 180) }),
+        tape({ label: 'Turn', value: Math.round((t.rot * 180) / Math.PI), min: -180, max: 180, step: 1, rest: 0, nudge: 5, show: (v) => `${v}°`, oninput: (v) => edit('rot')((v * Math.PI) / 180) }),
         tape({ label: 'Strength', value: t.opacity, min: 0.15, max: 1, rest: 0.9, show: percent, oninput: edit('opacity') })),
       t && (t.source.type !== 'image' || t.source.stencil) && h('div', { class: 'group' }, h('h2', {}, 'Ink'), chips({ label: 'Ink', options: Object.fromEntries(Object.entries(INKS).map(([n, c]) => [c, n])), value: t.ink, onpick: edit('ink') })),
       t && h('div', { class: 'group' }, check({ label: 'Mirror it', checked: t.flip, onchange: edit('flip') }), h('button', { type: 'button', class: 'plain', onclick: () => removeTattoo(t.id) }, 'Remove it')),
@@ -271,7 +275,7 @@ function tattooSheet() {
   };
 }
 /** Put on or take off what goes on her feet, and let trouser legs know. */
-const shoes = () => { const seen = tab !== 'tattoos' || clothesOn, now = on(); for (const k in footwear) footwear[k].wear(seen && now.includes(k) ? look.clothes[k].color : null); return seen && wardrobe.over(Object.entries(footwear).filter(([, f]) => f.on)); };
+const shoes = () => { const seen = tab !== 'tattoos' || clothesOn, now = on(); footwear.hightops.tuck(now.includes('skinny')); for (const k in footwear) footwear[k].wear(seen && now.includes(k) ? look.clothes[k].color : null); return seen && wardrobe.over(Object.entries(footwear).filter(([, f]) => f.on && f.outside)); };
 const dressed = () => {
   const seen = (wardrobe.group.visible = tab !== 'tattoos' || clothesOn);
   tucked.value = seen ? 1 : 0;
@@ -344,8 +348,8 @@ function pose(name, instant = false) {
   look.pose = name; man.strike(name, instant);
   for (const b of $('poses').children) b.setAttribute('aria-pressed', String(b.dataset.pose === name));
 }
-/** What to look at from close by: her feet while something for them is picked, and otherwise the top of the figure. */
-const closeUp = () => (tab === 'clothes' && footwear[picked]?.on ? 'feet' : 'close');
+/** What to look at from close by: her feet or the head while something for them is picked, and otherwise the top of the figure. */
+const closeUp = () => (tab === 'clothes' && footwear[picked]?.on ? (CATALOG[picked].head ? 'head' : 'feet') : 'close');
 function lookFrom(name, instant) { stage.spin = 0; stage.view(name === 'close' ? closeUp() : name, instant, true); for (const q of $('views').querySelectorAll('[data-view]')) if (q.dataset.view === name) q.setAttribute('aria-pressed', 'true'); else q.removeAttribute('aria-pressed'); }
 
 function applyAll() {
@@ -448,7 +452,7 @@ function pointers() {
 async function start() {
   const model = await BodyModel.load(new URL('../assets/body.bin', import.meta.url));
   stage = new Stage($('stage'));
-  man = new Figure(stage, model); bikini = new Bikini(man); footwear = { boots: new Boots(man), loafers: new Loafers(man), runners: new Runners(man), socks: new Socks(man) };
+  man = new Figure(stage, model); bikini = new Bikini(man); footwear = { boots: new Boots(man), loafers: new Loafers(man), runners: new Runners(man), zips: new Zips(man), socks: new Socks(man), hightops: new HighTops(man), mask: new Mask(man), balaclava: new Mask(man) }; // and what goes on the head
   restJoints = structuredClone(model.joints);
   tattoos = new Tattoos(man);
   wardrobe = new Wardrobe(stage, man);

@@ -7,8 +7,8 @@ const KEY = 'mannequin.look.v2';
 
 /** A fresh garment of one kind, in its usual cut and colour. */
 export function garment(kind) {
-  const { color, length, fit, cloth } = CATALOG[kind];
-  return { color, ...(cloth && { length, fit }) };
+  const { color, length, fit, cloth, hood } = CATALOG[kind];
+  return { color, ...(cloth && { length, fit }), ...(hood && { up: false }) };
 }
 /** Which set of clothes a look was saved with. Looks from before set 2 start with the clothes there are now. */
 const RAIL = 3;
@@ -22,6 +22,7 @@ function keep(saved, rail) {
     if (kind === 'bikini' && rail < 3 && g.color === '#141414') g.color = fresh.color; // it used to start out black, and now in emerald
     clothes[kind] = { ...fresh, color: /^#[0-9a-f]{6}$/i.test(g.color) ? g.color : fresh.color };
     for (const k of ['length', 'fit']) if (k in fresh) clothes[kind][k] = share(g[k], fresh[k]);
+    if ('up' in fresh) clothes[kind].up = g.up === true;
   }
   return clothes;
 }

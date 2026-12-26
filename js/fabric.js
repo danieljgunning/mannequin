@@ -3,7 +3,7 @@
 // the pale cross thread shows, and alpha is slow unevenness for use at larger sizes.
 import * as THREE from 'three';
 
-const N = 512, fr = (v) => v - Math.floor(v), clamp = (v) => Math.min(1, Math.max(0, v));
+const fr = (v) => v - Math.floor(v), clamp = (v) => Math.min(1, Math.max(0, v));
 const rnd = (a, b = 0) => fr(Math.sin(a * 127.1 + b * 311.7) * 43758.5453);
 const soft = (t) => t * t * (3 - 2 * t);
 /** Smooth noise that repeats after `nx` by `ny` cells. */
@@ -28,13 +28,27 @@ const knit = (wales, rows) => (u, v) => {
   const x = u * wales, i = Math.floor(x), side = Math.abs(fr(x) - 0.5) * 2, leg = 1 - (2 * side - 1) ** 2, y = v * rows + side * 0.62, j = Math.floor(y), f = fr(y);
   return [clamp((0.25 + 0.75 * leg) * (0.45 + 0.55 * Math.sin(Math.PI * f))), clamp(0.5 + 0.10 * (rnd(j % rows, 7) - 0.5) + 0.08 * (rnd(i, 1) - 0.5) + 0.25 * (leg - 0.6)), 0, uneven(u, v)];
 };
-const KINDS = { plain: twill(104, 88, 1, 0.3), swim: knit(56, 72), denim: twill(96, 72, 3, 0.9) };
+/** Old denim, woven from thick uneven yarn as on the skinny jeans. Green is how readily each spot rubs pale, which is the crowns of the long
+ *  threads, on some far more than others, and the cross threads between them. Blue is the dark in the gaps, and alpha blotches a finger wide. */
+const worn = (ends, picks) => {
+  const L = 96, table = (n, seed, fine) => Float32Array.from({ length: n * L }, (_, k) => { const i = Math.floor(k / L), t = (k % L) / L; return clamp(0.12 * rnd(i, seed) + 0.52 * noise(t, 0, fine, 1, seed + i * 3) + 0.52 * noise(t, 0.5, fine * 2, 1, seed + i * 5) - 0.08); });
+  let long, cross, blot; const M = 128, at = (t, i, v) => { const x = v * L, a = Math.floor(x) % L, f = x - Math.floor(x); return t[i * L + a] * (1 - f) + t[i * L + ((a + 1) % L)] * f; };
+  return (u, v) => {
+    long ||= table(ends, 21, 17); cross ||= table(picks, 57, 23); blot ||= Float32Array.from({ length: M * M }, (_, k) => { const a = (k % M) / M, b = Math.floor(k / M) / M; return 0.45 * noise(a, b, 9, 7, 3) + 0.33 * noise(a, b, 24, 15, 8) + 0.22 * noise(a, b, 52, 40, 5); });
+    const x = u * ends, y = v * picks, i = Math.floor(x) % ends, j = Math.floor(y) % picks, fx = fr(x), fy = fr(y), k = (((j - i) % 4) + 4) % 4, a = at(long, i, v), b = at(cross, j, u), slow = blot[(Math.floor(v * M) % M) * M + (Math.floor(u * M) % M)];
+    const wide = 0.72 + 0.55 * a, crown = Math.sqrt(clamp(1 - ((2 * fx - 1) / wide) ** 2)), weft = 1 - (2 * fy - 1) ** 2;
+    if (k === 3) return [0.10 + 0.40 * weft, clamp(0.14 + 1.0 * b * (0.35 + 0.65 * weft)), clamp(0.75 - 0.7 * weft), slow]; // the cross thread shows
+    const bead = Math.sin(Math.PI * (k + fy) / 3); return [clamp((0.30 + 0.70 * bead) * crown * (0.7 + 0.5 * a)), clamp(0.10 + 1.05 * a * crown * (0.35 + 0.65 * bead) + 0.42 * (b - 0.5)), clamp(1 - 1.6 * crown), slow];
+  };
+};
+const KINDS = { worn: worn(184, 224), plain: twill(104, 88, 1, 0.3), swim: knit(56, 72), denim: twill(96, 72, 3, 0.9), fleece: knit(40, 50) };
 /** How many metres of cloth one picture covers. */
-export const ACROSS = { plain: 0.034, swim: 0.02, denim: 0.044 };
+export const ACROSS = { plain: 0.034, swim: 0.02, denim: 0.044, fleece: 0.056, worn: 0.128 };
+const SIZE = { worn: 1024 };
 const made = {};
 export function fabric(kind) {
   if (made[kind]) return made[kind];
-  const data = new Uint8Array(N * N * 4), draw = KINDS[kind];
+  const N = SIZE[kind] || 512, data = new Uint8Array(N * N * 4), draw = KINDS[kind];
   for (let y = 0, o = 0; y < N; y++) for (let x = 0; x < N; x++) for (const v of draw((x + 0.5) / N, (y + 0.5) / N)) data[o++] = v * 255;
   const t = new THREE.DataTexture(data, N, N);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;

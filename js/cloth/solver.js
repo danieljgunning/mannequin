@@ -11,6 +11,7 @@ export const FABRICS = {
   cotton: { stretch: 9e-8, shear: 1.4e-6, bend: 2.6e-6, drag: 0.75, grip: 0.42, weight: 1 }, // light, plainly woven
   denim: { stretch: 6e-8, shear: 1.1e-6, bend: 1.4e-5, drag: 0.45, grip: 0.5, weight: 1 }, // thick, and holds a fold
   crepe: { stretch: 9e-8, shear: 2.4e-6, bend: 3.5e-7, drag: 0.8, grip: 0.36, weight: 1 }, // soft and full of drape
+  fleece: { stretch: 1.2e-7, shear: 2.2e-6, bend: 5.5e-6, drag: 0.4, grip: 0.5, weight: 1 }, // thick sweatshirt cloth, in soft round folds
   rib: { stretch: 6e-7, shear: 3e-6, bend: 1.6e-6, drag: 0.3, grip: 0.6, weight: 0.6 }, // stretchy, and close to the skin
 };
 
@@ -42,6 +43,9 @@ class Hash {
     return best;
   }
 }
+
+/** Something cloth has to stay behind: points and which way out of it is. */
+export const gateOf = (g) => { if (g) { g.hash = new Hash(0.034, 12); g.hash.build(g.p); } return g || null; };
 
 export class Collider {
   constructor(index, count) {
@@ -268,6 +272,7 @@ export class Garment {
       const every = near[i] < 0 ? 4 : 16;
       if ((i + f) % every === 0 || f < 2) near[i] = (this.hangs[i] ? body.trunk : body.hash).nearest(x[i * 3], x[i * 3 + 1], x[i * 3 + 2]);
     }
+    const gate = this.mesh.feet && world.gate; if (gate) { this.gated ||= new Int32Array(n); for (let i = 0; i < n; i++) if (f < 2 || (i + f) % 4 === 0 || this.gateWas !== gate) this.gated[i] = gate.hash.nearest(x[i * 3], x[i * 3 + 1], x[i * 3 + 2]); } this.gateWas = gate;
     const often = world.firm > 0 ? 2 : 4; // fast cloth is checked more often
     this.inner = world.below(this);
     if (this.inner.length !== this.layers) { this.layers = this.inner.length; this.under.fill(-1); this.seen = 0; }
@@ -317,7 +322,7 @@ export class Garment {
     // While spinning and falling back after, layers push firmly and along the smoother outer cloth. At rest that
     // would make them tremble, so there they push gently, along the cloth beneath.
     const fast = world.firm > 0, ground = 0.004 + (world.floor || 0);
-    let energy = 0;
+    let energy = 0; const gate = this.gateWas;
     for (let s = 0; s < SUB; s++) {
       for (let i = 0; i < n; i++) {
         const o = i * 3, X = x[o], Z = x[o + 2];
@@ -424,6 +429,10 @@ export class Garment {
             const t = Math.sqrt(tx * tx + ty * ty + tz * tz), k = t < 1e-9 ? 0 : Math.min(1, (grip * (pen + 1.5e-5)) / t);
             x[o] -= tx * k; x[o + 1] -= ty * k; x[o + 2] -= tz * k;
           }
+        }
+        if (gate && this.gated[i] >= 0) { // behind the tongue of a shoe
+          const q = this.gated[i] * 3, P = gate.p, N = gate.n, dx = x[o] - P[q], dy = x[o + 1] - P[q + 1], dz = x[o + 2] - P[q + 2], d = dx * N[q] + dy * N[q + 1] + dz * N[q + 2];
+          if (d < 0.0055 && dx * dx + dy * dy + dz * dz - d * d < 0.0002) { const c = Math.min(0.003, 0.0055 - d); x[o] += N[q] * c; x[o + 1] += N[q + 1] * c; x[o + 2] += N[q + 2] * c; }
         }
         if (x[o + 1] < ground) x[o + 1] = ground;
         for (let a = o; a < o + 3; a++) { let d = x[a] - prev[a]; if (d > limit) d = limit; else if (d < -limit) d = -limit; else if (d !== d) { x[a] = target[a]; d = 0; } v[a] = d / dt; if (d === limit || d === -limit) x[a] = prev[a] + d; }

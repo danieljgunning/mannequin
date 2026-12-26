@@ -25,6 +25,7 @@ export const VIEWS = {
   lean: { target: [0, 0.86, 0], from: [0, 0.03, 1], fit: 2.12, turn: -0.85 }, // from low down and half to the side, which shows the lean
   close: { target: [0, 1.22, 0], from: [0.3, 0.08, 1], fit: 1.05 },
   feet: { target: [0.01, 0.15, 0.04], from: [0.85, 0.34, 0.85], fit: 0.56 }, // what Close shows while something for them is picked
+  head: { target: [0, 1.60, 0.02], from: [0.80, 0.06, 0.80], fit: 0.50 }, // and while something for the head is
 };
 
 export class Stage {

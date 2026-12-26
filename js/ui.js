@@ -16,28 +16,44 @@ export function h(tag, props = {}, ...kids) {
 }
 
 /**
- * A slider drawn as a ruler. rest: where it starts, marked on the ruler and
- * restored by a double-click. show: turns the value into the big readout.
+ * A slider: a line with a round handle, filled in from where it starts to where it is now, a button at each end for small
+ * steps (held down, they go on), and Reset once it has been moved. rest: where it starts. It catches there lightly when
+ * dragged past. nudge: how much a button moves it. show: turns the value into the big readout.
  */
-export function tape({ label, value, min = -1, max = 1, step = 0.01, rest = 0, show, oninput, onchange, onfocus, onblur }) {
-  const out = h('output', {});
-  const input = h('input', { type: 'range', min, max, step, 'aria-label': label });
+export function tape({ label, value, min = -1, max = 1, step = 0.01, rest = 0, nudge = Math.max(step, 0.05), show, oninput, onchange }) {
+  const out = h('output', {}), input = h('input', { type: 'range', min, max, step, 'aria-label': label });
   input.value = value;
+  const now = () => Number(input.value), moved = () => Math.abs(now() - rest) > step / 2;
   const paint = () => {
-    const v = Number(input.value), at = (q) => ((q - min) / (max - min)) * 100;
-    input.style.setProperty('--at', at(v) / 100);
-    input.style.setProperty('--rest', at(rest) / 100);
+    const v = now(), at = (q) => (q - min) / (max - min);
+    input.style.setProperty('--from', Math.min(at(v), at(rest))); input.style.setProperty('--to', Math.max(at(v), at(rest))); input.style.setProperty('--rest', at(rest));
     out.textContent = show ? show(v) : signed(v);
     input.setAttribute('aria-valuetext', out.textContent);
+    less.disabled = v <= min; more.disabled = v >= max; back.classList.toggle('on', moved()); back.disabled = !moved();
   };
-  input.addEventListener('input', () => { paint(); oninput?.(Number(input.value)); });
-  input.addEventListener('change', () => onchange?.(Number(input.value)));
-  // Double-click puts a slider back to its resting point.
-  input.addEventListener('dblclick', () => { input.value = rest; paint(); oninput?.(rest); onchange?.(rest); });
-  if (onfocus) { input.addEventListener('pointerdown', onfocus); input.addEventListener('focus', onfocus); }
-  if (onblur) { input.addEventListener('pointerup', onblur); input.addEventListener('blur', onblur); }
+  const put = (v) => { const was = now(); input.value = v; if (now() === was) return false; paint(); oninput?.(now()); return true; };
+  const done = () => onchange?.(now());
+  let dragging = false;
+  input.addEventListener('pointerdown', () => { dragging = true; });
+  for (const e of ['pointerup', 'pointercancel', 'blur']) input.addEventListener(e, () => { dragging = false; });
+  input.addEventListener('input', () => { if (dragging && Math.abs(now() - rest) < (max - min) * 0.015) input.value = rest; paint(); oninput?.(now()); });
+  input.addEventListener('change', done);
+  const reset = () => { if (put(rest)) done(); };
+  input.addEventListener('dblclick', reset);
+  // The arrow keys do the same as these two, so Tab passes them by.
+  const button = (sign, way, name) => {
+    const go = () => put(Math.round((now() + way * nudge) / nudge) * nudge); let timer = 0;
+    const stop = () => { if (timer) { clearTimeout(timer); timer = 0; done(); } };
+    const again = (wait) => { timer = setTimeout(() => { if (el.isConnected && go()) again(70); else stop(); }, wait); };
+    const b = h('button', { type: 'button', class: 'step', tabindex: -1, 'aria-label': `${name} ${label}`, onpointerdown: (e) => { if (e.button) return; e.preventDefault(); b.setPointerCapture(e.pointerId); stop(); go(); again(380); },
+      onclick: (e) => { if (!e.detail && go()) done(); }, oncontextmenu: (e) => e.preventDefault() }, sign);
+    for (const e of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(e, stop);
+    return b;
+  };
+  const less = button('\u2212', -1, 'Less'), more = button('+', 1, 'More');
+  const back = h('button', { type: 'button', class: 'back', 'aria-label': `Reset ${label}`, onclick: () => { reset(); input.focus({ preventScroll: true }); } }, 'Reset');
+  const el = h('div', { class: 'tape' }, h('span', { class: 'name' }, label), back, out, h('div', { class: 'line' }, less, input, more));
   paint();
-  const el = h('label', { class: 'tape' }, h('span', { class: 'name' }, label), out, input);
   el.set = (v) => { input.value = v; paint(); };
   el.refresh = paint; el.input = input;
   return el;

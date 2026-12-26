@@ -5,6 +5,7 @@ import { vertexNormals } from './body.js';
 import { dye, tuckedDepth } from './skin.js';
 import { BAND, clothMaterial } from './tailoring.js';
 import { Surface, Trim, along, gloom } from './cords.js';
+import { Fittings } from './hoodie.js';
 
 // What can be worn, and whose it is. The bikini is drawn by bikini.js; the rest is simulated cloth, where
 // `layer` decides what sits on top of what. `first` is what each starts out in, `alone` can't be worn with
@@ -19,9 +20,16 @@ export const CATALOG = {
   boots: { name: 'Watchman boots', section: 'Footwear', shoe: true, his: false, free: true, color: '#5f5b5c' }, // solid, drawn by boots.js
   loafers: { name: 'Penny loafers', section: 'Footwear', shoe: true, his: false, free: true, color: '#141414' }, // by loafers.js
   runners: { name: 'Retro runners', section: 'Footwear', shoe: true, his: false, free: true, color: '#1d5a45' }, // by runners.js. The colour is for the trim
+  zips: { name: 'Zip trainers', section: 'Footwear', shoe: true, his: false, free: true, color: '#141414' }, // by zips.js
   socks: { name: 'Frilled socks', section: 'Footwear', his: false, free: true, color: '#e9dfca' }, // by socks.js
+  mask: { name: 'Ski mask', section: 'Headwear', his: false, free: true, head: true, color: '#141414' }, // by mask.js
   shorts: { name: 'Shorts', his: true, first: true, color: '#141414', cloth: true, layer: 0, length: 0.32, fit: 0.45, thick: 0.0013, fabric: 'cotton' },
   jeans: { name: 'Baggy jeans', his: true, alone: true, color: '#34475f', feet: true, cloth: true, layer: 0, length: 0.90, fit: 0.65, thick: 0.0020, fabric: 'denim', ease: 6 }, // worn instead of the shorts
+  skinny: { name: 'Skinny jeans', his: true, alone: true, color: '#33465b', feet: true, cloth: true, layer: 0, length: 1.00, fit: 0.20, thick: 0.0018, fabric: 'denim', ease: 8 }, // the colour is the dye under all the wear in wash.js
+  crop: { name: 'Cropped hoodie', his: false, free: true, hood: true, color: '#e4a3c2', cloth: true, layer: 1, length: 0.55, fit: 0.50, thick: 0.0032, fabric: 'fleece', ease: 4 },
+  hoodie: { name: 'Hoodie', his: true, free: true, hood: true, color: '#e4a3c2', cloth: true, layer: 1, length: 0.45, fit: 0.60, thick: 0.0032, fabric: 'fleece', ease: 4 },
+  hightops: { name: 'Arch high-tops', section: 'Footwear', shoe: true, his: true, free: true, color: '#c4101f' }, // by hightops.js. The colour is for the leather
+  balaclava: { name: 'Ski mask', section: 'Headwear', his: true, free: true, head: true, color: '#141414' }, // the same, on him
 };
 const CLOTH = Object.keys(CATALOG).filter((k) => CATALOG[k].cloth);
 
@@ -127,7 +135,7 @@ export class Wardrobe {
   reshape(resized = false) { this.stale = true; this.still = false; if (resized) this.pads = null; }
   /** What is on her feet, for hems to fall over. Says whether that has changed. */
   over(shoes) {
-    const key = shoes.map(([k]) => k).join(); if (key === (this.shoes ?? '')) return false;
+    const key = shoes.map(([k, s]) => k + (s.tucked ? ' tucked' : '')).join(); if (key === (this.shoes ?? '')) return false;
     this.shoes = key; this.shod = shoes.map(([, s]) => s); this.lies = null; this.reshape(true); return true;
   }
   /** How far out from the skin of her feet and ankles that stands at each point. The cloth knows only the body, so it is given one with bigger feet. */
@@ -149,6 +157,7 @@ export class Wardrobe {
     this.shod.forEach((s, i) => s.outside().forEach((S, j) => to[i][j].forEach((v, n) => { if (v >= 0) out[v] = Math.max(out[v], (S[n * EVERY] - P[v * 3]) * N[v * 3] + (S[n * EVERY + 1] - P[v * 3 + 1]) * N[v * 3 + 1] + (S[n * EVERY + 2] - P[v * 3 + 2]) * N[v * 3 + 2]); })));
     // Evened out, never to less than there is, or a gap between two points would let the shoe through.
     for (let t = 0; t < 3; t++) { const sum = new Float32Array(count), n = new Uint8Array(count); for (let i = 0; i < tris.length; i += 3) for (let k = 0; k < 3; k++) { const a = tris[i + k], b = tris[i + ((k + 1) % 3)]; sum[a] += out[b]; n[a]++; } for (let v = 0; v < count; v++) if (n[v]) out[v] = Math.max(out[v], sum[v] / n[v]); }
+    for (const s of this.shod) s.spare?.(P, N, out);
     return out.map((d) => (d > 0.001 ? d + 0.0035 : 0)); // and room for laces, which are finer than the cloth's own points
   }
   sendBody() {
@@ -156,9 +165,13 @@ export class Wardrobe {
     this.figure.tick(); // so that what is shown is the body as it is now
     const { positions, posed, shown, shownNormals, joints, top, angle } = this.body, a = positions.slice(), b = shown.slice(), c = shownNormals.slice(), bent = this.figure.poser.on;
     let solid = null; if (this.low && this.shod?.length) { const d = (this.pads ||= this.pad()); solid = shown.slice(); for (let v = 0; v < d.length; v++) if (d[v]) for (let k = 0; k < 3; k++) solid[v * 3 + k] += shownNormals[v * 3 + k] * d[v]; }
-    this.send({ type: 'body', positions: a, posed: b, normals: c, joints, top, angle, bent, stood: bent ? posed.slice() : null, solid, floor: solid ? -this.deep() : 0 }, [a.buffer, b.buffer, c.buffer]);
+    const gate = solid && this.gate();
+    this.send({ type: 'body', gate, positions: a, posed: b, normals: c, joints, top, angle, bent, stood: bent ? posed.slice() : null, solid, floor: solid ? -this.deep() : 0 }, [a.buffer, b.buffer, c.buffer]);
     this.still = false;
   }
+
+  /** What cloth has to go down behind: the tongue of his high-tops, with skinny jeans. */
+  gate() { for (const s of this.shod || []) { const g = s.gate?.(); if (g) return g; } return null; }
 
   /** How far below her feet the floor is, with shoes on. */
   deep() { return Math.max(0, ...(this.shod || []).map((s) => s.lift)); }
@@ -192,7 +205,7 @@ export class Wardrobe {
   order(slot) {
     if (this.cutting[slot]) return;
     const { key, item: it } = this.ask[slot], def = CATALOG[slot]; this.cutting[slot] = true;
-    this.send({ type: 'dress', id: slot, key, kind: slot, opts: { length: it.length, fit: it.fit, lift: def.feet ? this.deep() : 0, tops: def.feet && this.tops() }, layer: def.layer, fabric: def.fabric });
+    this.send({ type: 'dress', id: slot, key, kind: slot, opts: { length: it.length, fit: it.fit, lift: def.feet ? this.deep() : 0, ...(def.feet && this.gate()?.cut), tops: def.feet && this.tops() }, layer: def.layer, fabric: def.fabric });
     this.still = false; this.settle = Math.max(this.settle, 1);
   }
 
@@ -205,8 +218,8 @@ export class Wardrobe {
     this.onworn?.();
   }
 
-  bin({ mesh, cord }) {
-    this.group.remove(mesh);
+  bin({ mesh, cord, more }) {
+    this.group.remove(mesh); more?.bin();
     for (const q of [mesh, cord?.mesh, cord?.shadow].filter(Boolean)) { q.geometry.dispose(); q.material.dispose(); }
   }
 
@@ -215,7 +228,7 @@ export class Wardrobe {
     if (!this.ask[m.id]) return; // changed their mind already
     if (this.ask[m.id].key !== m.key) this.order(m.id); // worn meanwhile, so that it follows the slider
     const old = this.worn[m.id], sm = new Smoother(m.index, m.rest.length / 3), g = new THREE.BufferGeometry(), N = sm.count;
-    const info = new Float32Array(m.edge.length * 4); m.edge.forEach((v, i) => info.set([v, 0, m.head[i], m.tail[i]], i * 4));
+    const info = new Float32Array(m.edge.length * 4); m.edge.forEach((v, i) => info.set([m.round ? m.round[i * 2] : v, m.round ? m.round[i * 2 + 1] : 0, m.head[i], m.tail[i]], i * 4));
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('aRest', new THREE.BufferAttribute(sm.run(m.rest, new Float32Array(N * 3)), 3));
@@ -228,8 +241,8 @@ export class Wardrobe {
     mesh.customDepthMaterial = tuckedDepth(); mesh.customDepthMaterial.side = THREE.DoubleSide;
     if (old) this.bin(old);
     this.group.add(mesh);
-    this.worn[m.id] = { mesh, smoother: sm, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g, sm.skin) : null };
-    const { cord } = this.worn[m.id]; if (cord) mesh.add(cord.shadow, cord.mesh);
+    this.worn[m.id] = { mesh, smoother: sm, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g, sm.skin) : null, more: CATALOG[m.id].hood ? new Fittings(this.figure, m, g, sm.skin) : null };
+    const { cord } = this.worn[m.id]; if (cord) mesh.add(cord.shadow, cord.mesh); const { more } = this.worn[m.id]; if (more) mesh.add(...more.meshes);
     this.move(m.id, m.x); this.paint(m.id);
     this.still = false;
     this.onworn?.();
@@ -249,12 +262,12 @@ export class Wardrobe {
     w.x = x;
     const { ease } = CATALOG[slot]; w.smoother.run(ease ? w.smoother.ease(x, ease) : x, p.array); vertexNormals(p.array, w.smoother.skin, n.array); w.smoother.turn(p.array, n.array, CATALOG[slot].thick);
     p.needsUpdate = n.needsUpdate = true; w.mesh.geometry.boundingSphere = null;
-    w.cord?.fit(p.array, n.array);
+    w.cord?.fit(p.array, n.array); w.more?.fit(p.array, n.array, x);
   }
 
   paint(slot) {
-    const { item } = this.ask[slot], { mesh, cord } = this.worn[slot];
-    dye(mesh.material, item.color); if (cord) dye(cord.mesh.material, item.color, 0.35);
+    const { item } = this.ask[slot], { mesh, cord, more } = this.worn[slot];
+    dye(mesh.material, item.color); if (cord) dye(cord.mesh.material, item.color, 0.35); more?.paint(item);
     this.stage.invalidate();
   }
 
@@ -267,6 +280,7 @@ export class Wardrobe {
 
   /** Called every animation frame. */
   tick(dt, spin) {
+    for (const k in this.worn) this.worn[k].more?.tick();
     // The turntable can start and stop dead. Cloth feels that over a moment, not as a blow.
     const was = this.felt || 0, most = 20 * Math.min(dt, 0.05);
     this.felt = was + Math.max(-most, Math.min(most, Math.max(-8, Math.min(8, spin)) - was));

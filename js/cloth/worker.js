@@ -1,6 +1,6 @@
 // Background thread: cuts garments and runs the cloth, so the page never waits.
 import { measureBody, cutGarment } from './cut.js';
-import { Collider, Garment, World } from './solver.js';
+import { Collider, Garment, World, gateOf } from './solver.js';
 
 const world = new World();
 let body = null, tailor = null, angle = 0;
@@ -29,7 +29,7 @@ function settleHems() {
   for (const g of world.garments.values()) {
     if (g.hemmed) continue;
     const drops = [];
-    for (let i = 0; i < g.n; i++) if (g.mesh.tail[i] < 0.012) drops.push(g.shape[i * 3 + 1] - g.x[i * 3 + 1]);
+    for (let i = 0; i < g.n; i++) if (g.mesh.tail[i] < 0.012 && !(g.mesh.part?.[i] > 0.4)) drops.push(g.shape[i * 3 + 1] - g.x[i * 3 + 1]);
     drops.sort((a, b) => a - b);
     g.hemmed = changed = true; g.cover = coverage(g.mesh, Math.max(0, drops[drops.length >> 3] || 0));
   }
@@ -68,7 +68,7 @@ const poseInto = (src, arm, out, share = 1) => {
 };
 
 function reshape(m) {
-  body.positions = m.positions; body.posed = m.posed; body.normals = m.normals; body.joints = m.joints; body.top = m.top; angle = body.angle = m.angle; body.bent = m.bent; body.stood = m.stood; body.solid = m.solid; world.floor = body.floor = m.floor || 0;
+  body.positions = m.positions; body.posed = m.posed; body.normals = m.normals; body.joints = m.joints; body.top = m.top; angle = body.angle = m.angle; body.bent = m.bent; body.stood = m.stood; body.solid = m.solid; world.gate = m.gate || null; world.floor = body.floor = m.floor || 0;
   body.collider.move(m.solid || m.posed, m.normals, body.arm, m.joints.crotch[1]);
   tailor = null;
   world.guard = m.bent ? null : armGuard(); // those slabs are for arms that hang
@@ -83,13 +83,13 @@ function strides(a, b) {
 function between(a, b, t) {
   const mix = (p, q) => { const o = new Float32Array(p.length); for (let i = 0; i < o.length; i++) o[i] = p[i] + (q[i] - p[i]) * t; return o; };
   const joints = {}; for (const j in b.joints) joints[j] = a.joints[j].map((v, i) => v + (b.joints[j][i] - v) * t);
-  return { positions: mix(a.positions, b.positions), posed: mix(a.posed, b.posed), normals: mix(a.normals, b.normals), joints, bent: a.bent || b.bent, stood: mix(a.stood, b.stood), solid: b.solid && mix(a.solid || a.posed, b.solid), floor: b.floor, top: a.top + (b.top - a.top) * t, angle: a.angle + (b.angle - a.angle) * t };
+  return { positions: mix(a.positions, b.positions), posed: mix(a.posed, b.posed), normals: mix(a.normals, b.normals), joints, bent: a.bent || b.bent, stood: mix(a.stood, b.stood), solid: b.solid && mix(a.solid || a.posed, b.solid), floor: b.floor, gate: b.gate, top: a.top + (b.top - a.top) * t, angle: a.angle + (b.angle - a.angle) * t };
 }
 
 /** A wide trouser leg is cut straight through the foot. So she steps into it: the toes start out pointing down
  *  through the floor, and come up under the front of the hem and carry it with them. */
 function stepIn() {
-  const p = body.solid || body.posed, n = p.length / 3, mid = [0, 0, 0, 0, 0, 0], down = new Float32Array(n), STEPS = 13;
+  const p = body.solid || body.posed, n = p.length / 3, mid = [0, 0, 0, 0, 0, 0], down = new Float32Array(n), STEPS = 13, { gate } = world; world.gate = null;
   for (let v = 0; v < n; v++) { const o = v * 3, y = body.posed[o + 1]; if (y > 0.13 && y < 0.18) { const s = body.positions[o] > 0 ? 3 : 0; mid[s] += p[o]; mid[s + 1] += p[o + 2]; mid[s + 2]++; } }
   for (let v = 0; v < n; v++) { const o = v * 3; if (body.posed[o + 1] > 0.16) continue; const s = body.positions[o] > 0 ? 3 : 0, r = (Math.hypot(p[o] - mid[s] / mid[s + 2], p[o + 2] - mid[s + 1] / mid[s + 2]) - 0.042) / 0.03, k = Math.max(0, Math.min(1, r)); down[v] = 0.18 * k * k * (3 - 2 * k); }
   const at = p.slice();
@@ -98,12 +98,13 @@ function stepIn() {
     body.collider.move(k < STEPS ? at : p, body.normals, body.arm, body.joints.crotch[1]);
     if (k < STEPS) world.step();
   }
+  world.gate = gate;
 }
 
 const handlers = {
   init({ index, arm }) { body = { arm, collider: new Collider(index, arm.length), pose: poseInto }; world.collider = body.collider; },
   body(m) {
-    m.stood ||= m.posed; // the same body before the pose
+    m.stood ||= m.posed; gateOf(m.gate); // the same body before the pose
     const was = body.positions && world.garments.size ? { ...body, angle } : null, steps = was ? strides(was.posed, m.posed) : 1;
     // A slider clicked from one end to the other would jump an arm clean out of its sleeve, so
     // a big change is walked through in small steps, the way a slow drag would do it.
@@ -116,8 +117,8 @@ const handlers = {
     g.setFabric(fabric); g.key = key; g.cover = coverage(mesh);
     world.garments.set(id, g);
     world.forget(); world.wakeAll(); if (mesh.feet) stepIn();
-    const { index, position, edge, head, tail, lay, marks } = mesh;
-    postMessage({ type: 'cut', id, key, index, rest: position, edge, head, tail, lay, marks, x: g.x.slice() });
+    const { index, position, edge, head, tail, lay, round, marks } = mesh;
+    postMessage({ type: 'cut', id, key, index, rest: position, edge, head, tail, lay, round, marks, x: g.x.slice() });
     tuck();
   },
   undress({ id }) { world.garments.delete(id); world.forget(); world.wakeAll(); tuck(); },

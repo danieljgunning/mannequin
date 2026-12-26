@@ -168,7 +168,7 @@ export class Pair {
       const px = ox + (x * c + z * s) * k, pz = oz + (-x * s + z * c) * k, nx = nor[o] * c + nor[o + 2] * s, nz = -nor[o] * s + nor[o + 2] * c, q = o + n * 3;
       stood[o] = px; stood[q] = -px; stood[o + 1] = stood[q + 1] = y * k; stood[o + 2] = stood[q + 2] = pz; faces[o] = nx; faces[q] = -nx; faces[o + 1] = faces[q + 1] = nor[o + 1]; faces[o + 2] = faces[q + 2] = nz;
     }
-    this.k = k; this.lift = this.deep * k; this.figure.place(); this.figure.redraw();
+    this.k = k; this.turn = turn; this.lift = this.deep * k; this.figure.place(); this.figure.redraw();
   }
 
   /** How wide her foot is across the ball, for its length. */
