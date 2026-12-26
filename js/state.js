@@ -22,7 +22,7 @@ function keep(saved, rail) {
     const g = saved?.[kind], fresh = garment(kind);
     if (!g) continue;
     if (kind === 'bikini' && rail < 3 && g.color === '#141414') g.color = fresh.color; // it used to start out black, and now in emerald
-    clothes[kind] = { ...fresh, color: dye(g.color, fresh.color) };
+    clothes[kind] = { ...fresh, color: dye(g.color, fresh.color) }; const { ways } = CATALOG[kind]; if (ways && !Object.values(ways).some((w) => w.color === g.color)) clothes[kind].color = fresh.color;
     for (const k of ['length', 'fit']) if (k in fresh) clothes[kind][k] = share(g[k], fresh[k]);
     if ('up' in fresh) clothes[kind].up = g.up === true;
   }

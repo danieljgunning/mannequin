@@ -2,10 +2,12 @@
 // pixel from where it lies on the pattern, over the cloth from fabric.js. Each garment has a `cut` of its own.
 import * as THREE from 'three';
 import { SINK, sinkBehindCloth, tuck } from './skin.js';
-import { ACROSS, MIST, fabric, mistiness, washed } from './fabric.js';
+import { ACROSS, MIST, fabric, mistiness, sprayed, washed } from './fabric.js';
+import { ARMHOLE, MIDDLE, NECK, PANELS, SIZE as PICTURE, TALL } from './panels.js';
 import { SIDE, SPAN } from './wash.js';
 import { THREAD, denim, trousers } from './sewing.js';
 import { RECIPES } from './recipes.js';
+import { sewnShorts } from './cutoffs.js';
 
 /** How deep the waistband is, in metres. */
 export const BAND = 0.036;
@@ -215,10 +217,40 @@ const MAKE = {
 };
 MAKE.crop = MAKE.hoodie;
 
+// His airbrushed one: a pullover in charcoal marl with a pouch in front. The paint is one picture (spray.js), and `onPicture` says where in it a place is.
+const num = (v) => Number(v).toFixed(5), part = ({ panel: [x, y, w, h], from, size }) => `(vec2(${num(x)}, ${num(y)}) + clamp((p - vec2(${num(from[0])}, ${num(from[1])})) / vec2(${num(size[0])}, ${num(size[1])}), .002, .998) * vec2(${num(w)}, ${num(h)})) / ${num(PICTURE)}`;
+const PAINTED = (where_) => `uniform sampler2D uPaint; uniform vec4 uLie; // where the neck is, how far down the hem, how far out the armholes, and how long the arms
+  vec2 onPicture(vec3 r, vec4 i, vec4 l) { ${where_} }
+  float cut(`;
+const AIR = `
+        { // Marl: dark and pale fibres spun together, in short flecks along the rows.
+          float clear_ = smoothstep(.0013, .0004, w); vec2 q = uv; float dark = mist(q * vec2(230., 1500.)), pale = mist(q * vec2(300., 1900.) + 31.), slub = mist(q * vec2(46., 520.) + 9.);
+          base *= 1. + .20 * (slub - .5) * smoothstep(.0032, .0010, w); base *= mix(1., .62 + .76 * dark, clear_); base = mix(base, base * 2.1 + .035, clear_ * .55 * smoothstep(.58, .92, pale));
+          // The paint sits on the crowns of the knit first, and lets the cloth through where it is thin.
+          vec2 p0 = onPicture(vRest, vInfo, vLay), px_ = onPicture(vRest + rx, vInfo + ix, vLay + lx) - p0, py_ = onPicture(vRest + ry, vInfo + iy, vLay + ly) - p0; if (dot(px_, px_) > .0009) px_ = vec2(.0004, 0.); if (dot(py_, py_) > .0009) py_ = vec2(0., .0004);
+          vec4 paint = textureGrad(uPaint, p0, px_, py_); float on_ = clamp(paint.a * (1. + (1. - paint.a) * near * (.9 * (yarn.r - .5) + .5 * (dark - .5))), 0., 1.);
+          base = mix(base, pow(paint.rgb, vec3(2.2)) * (.90 + near * (.16 * (yarn.g - .5) - .10 * yarn.b) + .06 * (dark - .5) * clear_), on_); }${DYE}`;
+const POUCH = `
+    // The pouch: one piece sewn on over the bottom band, open at both slanting sides.
+    if (front && arm < .5) {
+      float k = uLie.z / .27, up = low - deep, x = abs(s) / k, d = max(up - .205, max(x - .165, dot(vec2(x - .165, up - .075), vec2(.8944, .4472)))), slit = over(dot(vec2(x - .165, up - .075), vec2(.8944, .4472)) + .0006 - max(up - .205, x - .165), w), on = over(up, w), run_ = slit > .5 ? up : up > .19 ? s : up;
+      h += on * (.0022 * over(-d, w) + .0010 * bump(d + .003, .004)); h += sew(d + .0055, run_, w, on) + sew(d + .0125, run_, w, on * slit); gDip = max(gDip, on * (.75 * slit * line(d - .0012, .0016, w) + .35 * (1. - slit) * line(d, .0005, w)));
+    }
+    return h + cloth * nap(`;
+const lie = ({ neck, low, chest, arm }) => ({ uPaint: { value: sprayed() }, uLie: { value: new THREE.Vector4(neck[1] + 0.004, neck[1] + 0.004 - low, chest, arm.len) } });
+MAKE.sprayed = { ...MAKE.hoodie, tone: AIR, tint: .20, sizes: (m) => ({ ...MAKE.hoodie.sizes({ ...m, zip: -9 }), ...lie(m) }), // and no zip
+  cut: HOODIE.replace('float cut(', PAINTED(`
+    if (l.z > .5) { vec3 a = onArm(r, i); float q = (a.y + 1.1708) * 60., y = 480. + a.x / uLie.w * 635.; if (r.x > 0.) { vec2 p = vec2(205. - q, y); return ${part(PANELS.left)}; } vec2 p = vec2(975. + q, y); return ${part(PANELS.right)}; }
+    float x = l.x / uLie.z * ${num(ARMHOLE)}; vec2 p = vec2(${num(MIDDLE)}, ${num(NECK)} + (uLie.x - r.y) / uLie.y * ${num(TALL)});
+    if (l.y + .012 * smoothstep(uFrom.y - .10, uFrom.y - .06, r.y) > 0.) { p.x += x; return ${part(PANELS.front)}; } p.x -= x; return ${part(PANELS.back)};`)).replace('return h + cloth * nap(', POUCH) };
+MAKE.sprayedhood = { ...MAKE.hood, tone: AIR, tint: .20, sizes: lie, cut: HOOD.replace('float cut(', PAINTED(`vec2 p = vec2(250. + l.x * 800., l.z > .5 ? 0. : 60. + l.y * 1350.); return ${part(PANELS.hood)};`)) };
+
 // Trousers that are all in their recipe.
 const LEG = `vec2((r.x > 0. ? -1. : 1.) * (l.y > 0. ? 1. : -1.) * (l.x - .5 * l.w), r.y)`; // where a thread is: across and up
 const sewn = ({ sew, tone }) => ({ cut: trousers(sew), yarn: 'denim', deep: .00020, loose: .0012, uneven: .18, tint: 0, light: { roughness: 0.88, sheenRoughness: 0.8, specularIntensity: 0.18 }, thread: LEG, tone: denim(tone) });
 for (const id in RECIPES) if (RECIPES[id].sew) MAKE[id] = sewn(RECIPES[id]);
+
+MAKE.cutoffs = { ...MAKE.denims, ...sewnShorts, loose: .0007, uneven: .14 };
 
 // Her shredded ones, in black: sewn in black thread, with a silver button and rivets. The denim is rugged: thick uneven yarn, crushed into
 // hard little creases that run into one another, with the dye rubbed off along their crowns and scuffed away in dry patches.
@@ -248,7 +280,7 @@ const bend = `{ vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition), a = c
 export function clothMaterial({ id, marks }) {
   const make = MAKE[id], u = { uThree: { value: 3 }, ...(marks && { uYarn: { value: fabric(make.yarn) }, uCrotch: { value: marks.crotch }, ...mistiness(), ...make.sizes?.(marks) }) };
   const m = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, roughness: 0.80, sheen: 1, sheenRoughness: 0.55, specularIntensity: 0.30, ...make.light });
-  m.customProgramCacheKey = () => `cloth-${id}`;
+  m.userData.own = u; m.customProgramCacheKey = () => `cloth-${id}`;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, u);
     tuck(s); sinkBehindCloth(s, SINK.cloth);

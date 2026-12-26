@@ -144,7 +144,7 @@ const ROOM = 9.5, WAYS = [[1, 1], [1, 2], [1, 3], [1, 5], [0.8, 4], [0.8, 8], [0
 };
 
 const handlers = {
-  init({ index, arm }) { body = { arm, collider: new Collider(index, arm.length), pose: poseInto }; world.collider = body.collider; },
+  init({ index, arm }) { body = { arm, index, collider: new Collider(index, arm.length), pose: poseInto }; world.collider = body.collider; },
   body(m) {
     m.positions ||= body.positions; m.stood ||= m.posed; gateOf(m.gate); // the same body before the pose
     const { gate } = world, was = body.positions && world.garments.size ? { ...body, angle } : null, steps = was ? strides(was.posed, m.posed, m.positions === was.positions && m.angle === was.angle ? 0.025 : 0.01) : 1, t = performance.now();

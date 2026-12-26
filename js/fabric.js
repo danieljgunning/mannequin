@@ -34,3 +34,5 @@ export const MIST = `uniform highp sampler2D uMist;
 
 /** The wear on his skinny jeans, once over the leg rather than repeated. */
 export const washed = () => picture('wash');
+/** The airbrushing on his painted hoodie, all parts of it in one picture (panels.js says where). */
+export const sprayed = () => { const t = picture('spray'); t.anisotropy = 8; return t; };

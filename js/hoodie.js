@@ -5,6 +5,7 @@ import { vertexNormals } from './cloth/smooth.js';
 import { dye } from './skin.js';
 import { clothMaterial } from './tailoring.js';
 import { gloom } from './cords.js';
+import { Gems } from './gems.js';
 import { clamp, mix, step, sin, cos, abs, min, max, hypot, sqrt, exp, PI, TAU, add, sub, cross, unit } from './shoes.js';
 
 const rnd = (a, b = 0) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
@@ -196,7 +197,7 @@ class Hood {
     const sewn = (this.sewn = out + ROLL * C); for (const s of [0, 1]) for (let i = 0; i < A; i++) for (let r = 0; r < SEWN - 1; r++) { const a = sewn + (s * (A + 1) + i) * SEWN + r, b = a + 1, c = a + SEWN, d = c + 1; all.push(a, b, c, b, d, c, a, c, b, b, c, d); }
     const N = (this.N = sewn + 2 * SEWN * (A + 1)), g = new THREE.BufferGeometry(); for (const [k, s] of [['position', 3], ['normal', 3], ['aRest', 3], ['aLay', 4], ['aInfo', 4], ['aTuck', 1]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(N * s), s)); g.setIndex(all);
     for (const k of ['position', 'normal']) g.attributes[k].setUsage(THREE.DynamicDrawUsage);
-    this.mesh = new THREE.Mesh(g, clothMaterial({ id: 'hood', marks: m.marks })); this.mesh.material.side = THREE.FrontSide; this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.mesh.userData.slot = m.id;
+    this.mesh = new THREE.Mesh(g, clothMaterial({ id: m.id === 'sprayed' ? 'sprayedhood' : 'hood', marks: m.marks })); this.mesh.material.side = THREE.FrontSide; this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.mesh.userData.slot = m.id;
     this.ring();
     figure.followers.push(this);
   }
@@ -221,6 +222,14 @@ class Hood {
   /** Where a foot of an arch is, in some set of the cloth's points. */
   foot(P, [a, b, t]) { return [0, 1, 2].map((k) => mix(P[a * 3 + k], P[b * 3 + k], t)); }
 
+  /** What it can lie on: the skin, and on a raised hood a cap as well. The spots on that come after `body.count`. */
+  under() {
+    const { body, figure: { hat } } = this, { posed, normals, count } = body; if (!hat) return { S: posed, N: normals, count };
+    const { P, N } = hat.dome(), join = (a, b) => { const c = new Float32Array(a.length + b.length); c.set(a); c.set(b, a.length); return c; }; return { S: join(posed, P), N: join(normals, N), count: count + P.length / 3 };
+  }
+  /** A cap has been put on or taken off. */
+  hatted() { this.hung = null; if (this.to !== undefined) this.fit(); }
+
   /** The body has a new shape: work out afresh how the hood lies on it, up and down. */
   fit() {
     const { body, up, down, mid, far } = this, P = body.posed, J = body.joints, C = B + 1, rest = this.m.rest;
@@ -230,6 +239,7 @@ class Hood {
     this.at = this.feet.map((f) => f.map((q) => this.foot(S, q)));
     // The size of the head, and the line of the neck and back behind.
     const neck = J.neck[1]; let wide = 0, front = -9, back = 9, top = 0; for (let v = 0; v < body.count; v++) { const o = v * 3, y = P[o + 1]; if (y > top) top = y; if (y > neck + 0.10) { wide = max(wide, P[o]); back = min(back, P[o + 2]); } if (y > body.top - 0.10) front = max(front, P[o + 2]); }
+    const over = (this.lies = this.under()), S1 = over.S; for (let o = body.count * 3; o < over.count * 3; o += 3) { wide = max(wide, S1[o]); if (S1[o + 1] > body.top - 0.05) front = max(front, S1[o + 2]); back = min(back, S1[o + 2]); top = max(top, S1[o + 1]); } // and of a cap on it
     const behind = (y) => { let z = 9; for (let v = 0; v < body.count; v++) { const o = v * 3; if (abs(P[o + 1] - y) < 0.012 && abs(P[o]) < 0.03 && P[o + 2] < z) z = P[o + 2]; } return z; };
     const nape = this.at[A][0], ny = nape[1], bz = [0, 0.05, 0.10, 0.15, 0.20].map((d) => behind(ny - d)), spine = (y) => { const f = clamp((ny - y) / 0.05, 0, 3.999), i = f | 0; return mix(bz[i], bz[i + 1], f - i); };
     const chin = neck + 0.055, W = wide;
@@ -273,14 +283,14 @@ class Hood {
   /** Raised, it is let go as cloth: its weight pulls it down on to the head, and what is to spare folds where it likes. `cut` is the hood
    *  as it was sewn, which gives the lengths, and once it has fallen a small change of body only needs it to settle a little. */
   fall() {
-    const { body, n, cut, up: P } = this, C = B + 1, S = body.posed, N = body.normals; this.stiff = false;
+    const { body, n, cut, up: P } = this, C = B + 1, { S, N, count: all } = this.lies, cap = body.count * 3; this.stiff = false;
     if (!this.ties) { const T = [], K = [], tie = (i, j, a, b, k) => { if (i + a <= A && j + b >= 0 && j + b <= B) { T.push(i * C + j, (i + a) * C + j + b); K.push(k); } }; for (let i = 0; i <= A; i++) for (let j = 0; j <= B; j++) { tie(i, j, 0, 1, 1); tie(i, j, 1, 0, 1); tie(i, j, 1, 1, 0.35); tie(i, j, 1, -1, 0.35); tie(i, j, 0, 3, i < 4 ? 0.35 : 0.10); tie(i, j, 3, 0, 0.22); } this.ties = Int32Array.from(T); this.hold = Float32Array.from(K); }
     const { ties, hold } = this, count = hold.length, long = new Float32Array(count); for (let e = 0; e < count; e++) { const a = ties[e * 2] * 3, b = ties[e * 2 + 1] * 3; long[e] = hypot(cut[a] - cut[b], cut[a + 1] - cut[b + 1], cut[a + 2] - cut[b + 2]); }
     const free = new Uint8Array(n); for (let v = 0; v < n; v++) free[v] = v < A * C && v % C > 0 && v % C < B ? 1 : 0;
     let far = 9; if (this.hung) { far = 0; for (let o = 0; o < n * 3; o++) far = max(far, abs(cut[o] - this.was[o])); } const again = far < 0.02, steps = again ? 12 : 280;
     if (again) for (let o = 0; o < n * 3; o++) P[o] = this.hung[o] + cut[o] - this.was[o]; else P.set(cut);
     // The skin round about, thinned out, in boxes to look it up by.
-    const low = this.nape - 0.12, cell = 0.05, key = (x, y, z) => (Math.floor(x / cell) + 40) * 1e4 + (Math.floor(y / cell) + 20) * 100 + Math.floor(z / cell) + 40, grid = new Map(); for (let v = 0; v < body.count; v += 3) if (S[v * 3 + 1] > low && abs(S[v * 3]) < 0.24) { const k = key(S[v * 3], S[v * 3 + 1], S[v * 3 + 2]); if (grid.has(k)) grid.get(k).push(v * 3); else grid.set(k, [v * 3]); }
+    const low = this.nape - 0.12, cell = 0.05, key = (x, y, z) => (Math.floor(x / cell) + 40) * 1e4 + (Math.floor(y / cell) + 20) * 100 + Math.floor(z / cell) + 40, grid = new Map(); for (let v = 0; v < all; v += v < body.count ? 3 : 1) if (S[v * 3 + 1] > low && abs(S[v * 3]) < 0.24) { const k = key(S[v * 3], S[v * 3 + 1], S[v * 3 + 2]); if (grid.has(k)) grid.get(k).push(v * 3); else grid.set(k, [v * 3]); }
     const close = new Int32Array(n).fill(-1), Q = P.slice(), h = cell / 2;
     for (let s = 0; s < steps; s++) {
       if (s % 10 === 0) for (let v = 0; v < n; v++) { if (!free[v]) continue; const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2]; let best = 9, at = -1; for (const a of [-h, h]) for (const b of [-h, h]) for (const c of [-h, h]) { const list = grid.get(key(x + a, y + b, z + c)); if (list) for (const q of list) { const d = (S[q] - x) ** 2 + (S[q + 1] - y) ** 2 + (S[q + 2] - z) ** 2; if (d < best) { best = d; at = q; } } } close[v] = at; }
@@ -290,7 +300,7 @@ class Hood {
         const f = ((l - long[e]) / l) * hold[e] / w; if (free[i]) { P[a] += x * f; P[a + 1] += y * f; P[a + 2] += z * f; } if (free[j]) { P[b] -= x * f; P[b + 1] -= y * f; P[b + 2] -= z * f; }
       }
       // It rests on the skin, and grips there.
-      for (let v = 0; v < n; v++) { const q = close[v]; if (q < 0) continue; const o = v * 3, grip = N[q + 1] > 0.5 ? 0.97 : 0.6, d = (P[o] - S[q]) * N[q] + (P[o + 1] - S[q + 1]) * N[q + 1] + (P[o + 2] - S[q + 2]) * N[q + 2], room = REST * step(0, 0.03, min(v % C, B - (v % C)) * 0.006); if (d < room) for (let k = 0; k < 3; k++) { P[o + k] += N[q + k] * (room - d); Q[o + k] = mix(Q[o + k], P[o + k], grip); } }
+      for (let v = 0; v < n; v++) { const q = close[v]; if (q < 0) continue; const o = v * 3, grip = N[q + 1] > 0.5 ? 0.97 : 0.6, d = (P[o] - S[q]) * N[q] + (P[o + 1] - S[q + 1]) * N[q + 1] + (P[o + 2] - S[q + 2]) * N[q + 2], room = (q < cap ? REST : 0.0055) * step(0, 0.03, min(v % C, B - (v % C)) * 0.006); if (d < room) for (let k = 0; k < 3; k++) { P[o + k] += N[q + k] * (room - d); Q[o + k] = mix(Q[o + k], P[o + k], grip); } }
     }
     this.hung = P.slice(); this.was = cut.slice(); this.ease(P, 6);
   }
@@ -304,8 +314,8 @@ class Hood {
   }
   /** Keep it off the skin by so much, and then even it out. */
   clear(P, room, rounds) {
-    const { body, n } = this, S = body.posed, N = body.normals, C = B + 1, low = this.at[A][0][1] - 0.32, cell = 0.08, half = cell / 2, key = (x, y, z) => (Math.floor(x / cell) + 40) * 1e4 + (Math.floor(y / cell) + 20) * 100 + Math.floor(z / cell) + 40, grid = new Map();
-    for (let v = 0; v < body.count; v++) if (S[v * 3 + 1] > low && abs(S[v * 3]) < 0.30) { const k = key(S[v * 3], S[v * 3 + 1], S[v * 3 + 2]); if (grid.has(k)) grid.get(k).push(v); else grid.set(k, [v]); }
+    const { n } = this, { S, N, count } = P === this.up ? this.lies : { S: this.body.posed, N: this.body.normals, count: this.body.count }, C = B + 1, low = this.at[A][0][1] - 0.32, cell = 0.08, half = cell / 2, key = (x, y, z) => (Math.floor(x / cell) + 40) * 1e4 + (Math.floor(y / cell) + 20) * 100 + Math.floor(z / cell) + 40, grid = new Map();
+    for (let v = 0; v < count; v++) if (S[v * 3 + 1] > low && abs(S[v * 3]) < 0.30) { const k = key(S[v * 3], S[v * 3 + 1], S[v * 3 + 2]); if (grid.has(k)) grid.get(k).push(v); else grid.set(k, [v]); }
     const close = new Int32Array(n); // the nearest skin to each, looked for every other time
     for (let r = 0; r < rounds; r++) {
       for (let v = 0; v < n; v++) {
@@ -387,9 +397,13 @@ class Slider {
 
 /** All of that for one hoodie, just cut. `x` is where the cloth's own points are, and `P` and `N` those of the finer cloth that is drawn. */
 export class Fittings {
-  constructor(figure, m, g) { this.frayed = new Frayed(g, m.skin, m.marks); this.slider = new Slider(g, m.skin, m.marks); this.hood = new Hood(figure, m); this.hood.fit(); this.meshes = [this.frayed.shade, this.frayed.mesh, this.slider.mesh, this.hood.mesh]; }
-  fit(P, N, x) { this.frayed.fit(P, N); this.slider.fit(P, N); this.hood.x = x; this.hood.bend(); }
-  paint({ color, up }, instant) { this.frayed.paint(color); dye(this.hood.mesh.material, color); this.hood.set(up, instant); }
+  constructor(figure, m, g) {
+    this.hood = new Hood(figure, m); this.hood.fit();
+    if (m.id === 'sprayed') { this.gems = new Gems(g, m.skin, m.marks); this.meshes = [...this.gems.meshes, this.hood.mesh]; return; } // a pullover, painted
+    this.frayed = new Frayed(g, m.skin, m.marks); this.slider = new Slider(g, m.skin, m.marks); this.meshes = [this.frayed.shade, this.frayed.mesh, this.slider.mesh, this.hood.mesh];
+  }
+  fit(P, N, x) { this.gems?.fit(P, N); this.frayed?.fit(P, N); this.slider?.fit(P, N); this.hood.x = x; this.hood.bend(); }
+  paint({ color, up }, instant) { this.frayed?.paint(color); dye(this.hood.mesh.material, color); this.hood.set(up, instant); }
   tick() { this.hood.tick(); }
   bin() { this.hood.drop(); for (const m of this.meshes) m.traverse((q) => { q.geometry?.dispose(); q.material?.dispose(); }); }
 }

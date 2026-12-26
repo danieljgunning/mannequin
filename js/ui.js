@@ -78,13 +78,14 @@ export function pair({ label, options, value, onpick }) {
 }
 
 /** Named colours plus a custom picker. */
-export function swatches({ label, colors, value, onpick }) {
+/** `looks` are what to show in place of plain colours, and then there are no others to choose. */
+export function swatches({ label, colors, value, onpick, looks }) {
   const box = h('div', { class: 'swatches', role: 'group', 'aria-label': label });
   const buttons = Object.entries(colors).map(([name, c]) =>
-    h('button', { type: 'button', class: 'swatch', '--c': c, title: name, 'aria-label': name, 'aria-pressed': String(c === value), onclick: () => { box.set(c); onpick(c); } }));
+    h('button', { type: 'button', class: 'swatch', '--c': looks?.[name] || c, title: name, 'aria-label': name, 'aria-pressed': String(c === value), onclick: () => { box.set(c); onpick(c); } }));
   const custom = h('input', { type: 'color', 'aria-label': `Custom ${label.toLowerCase()}`, value });
   custom.addEventListener('input', () => { box.set(custom.value); onpick(custom.value); });
-  box.append(...buttons); box.append(h('label', { class: 'custom' }, 'Custom', custom));
+  box.append(...buttons); if (!looks) box.append(h('label', { class: 'custom' }, 'Custom', custom));
   box.set = (v) => { Object.values(colors).forEach((c, i) => buttons[i].setAttribute('aria-pressed', String(c === v))); custom.value = v; };
   return box;
 }

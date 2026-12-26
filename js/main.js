@@ -18,7 +18,9 @@ import { Runners } from './runners.js';
 import { Zips } from './zips.js';
 import { Socks } from './socks.js';
 import { HighTops } from './hightops.js';
+import { Skates } from './skates.js';
 import { Mask } from './mask.js';
+import { Cap } from './cap.js';
 import { POSES, stance } from './pose.js';
 import { h, tape, chips, pair, swatches, check, toast, signed, percent } from './ui.js';
 
@@ -121,7 +123,7 @@ function dress() {
   shoes(); wardrobe.apply(Object.fromEntries(now.filter((k) => CATALOG[k].cloth).map((k) => [k, look.clothes[k]]))); dressed(); save();
 }
 /** Whether two pieces can't be worn together. */
-const clash = (a, b) => a !== b && Boolean((CATALOG[a].shoe && CATALOG[b].shoe) || (CATALOG[a].legs && CATALOG[b].legs) || (!CATALOG[a].free && !CATALOG[b].free && (CATALOG[a].alone || CATALOG[b].alone)));
+const clash = (a, b) => a !== b && Boolean((CATALOG[a].shoe && CATALOG[b].shoe) || (CATALOG[a].legs && CATALOG[b].legs) || (CATALOG[a].hood && CATALOG[b].hood) || (!CATALOG[a].free && !CATALOG[b].free && (CATALOG[a].alone || CATALOG[b].alone)));
 const lately = {}; // what has been taken off, to go back on as it was
 /** Put a piece on, and take off what it can't be worn with. From the bikini a top and something for the legs go on
  *  together, or she would be left half dressed: what she last had on, or else the first on the rail. */
@@ -133,6 +135,8 @@ function putOn(k) {
   if (off.length) toast(`${off.map((q) => CATALOG[q].name).join(' and ')} taken off.`, { label: 'Undo', run: () => { for (const q of kinds()) if (was[q]) look.clothes[q] = was[q]; else delete look.clothes[q]; picked = off[0]; dress(); openTab('clothes'); } });
 }
 
+/** The colours something can be, and for what is tie-dyed, how each of them looks. */
+const coloured = ({ ways }) => (!ways ? { colors: DYES } : { colors: Object.fromEntries(Object.entries(ways).map(([n, w]) => [n, w.color])), looks: Object.fromEntries(Object.entries(ways).map(([n, { color, dye }]) => { const [a, b, c] = dye || []; return [n, dye ? `linear-gradient(135deg, ${a} 22%, ${b} 42%, ${c} 54%, ${b} 68%, ${a} 88%)` : color]; })) });
 function clothesSheet() {
   const now = on(); if (!now.includes(picked)) picked = now[0] ?? kinds()[0];
   const k = picked, def = CATALOG[k], it = now.includes(k) && look.clothes[k], again = () => { dress(); openTab('clothes'); };
@@ -141,7 +145,7 @@ function clothesSheet() {
   const cut = (key) => (v) => { it[key] = v; clearTimeout(cut.t); cut.t = setTimeout(dress, 120); };
   const right = !it ? [h('h3', {}, 'Nothing on'), h('p', { class: 'note' }, 'Pick something from the rail to dress the mannequin.')] : [
     h('h3', {}, def.name),
-    h('div', { class: 'group' }, swatches({ label: 'Colour', colors: DYES, value: it.color, onpick: (c) => { it.color = c; dress(); $('left').querySelector(`[data-kind="${k}"]`)?.style.setProperty('--c', c); stage.invalidate(); } })),
+    h('div', { class: 'group' }, swatches({ label: def.ways ? 'Colourway' : 'Colour', ...coloured(def), value: it.color, onpick: (c) => { it.color = c; dress(); $('left').querySelector(`[data-kind="${k}"]`)?.style.setProperty('--c', c); stage.invalidate(); } })),
     def.hood && h('div', { class: 'group' }, pair({ label: 'Hood', options: { down: 'Down', up: 'Up' }, value: it.up ? 'up' : 'down', onpick: (v) => { it.up = v === 'up'; dress(); } })),
     def.cloth && h('div', { class: 'group' }, tape({ label: 'Length', value: it.length, min: 0, max: 1, rest: def.length, show: percent, oninput: cut('length') }),
       tape({ label: 'Looseness', value: it.fit, min: 0, max: 1, rest: def.fit, show: percent, oninput: cut('fit') })),
@@ -321,7 +325,7 @@ function surprise() {
   const often = ({ free, shoe, head }) => (!free ? 1 : shoe ? 0.85 : head ? 0.12 : 0.45);
   for (const k of [...all.filter((q) => !CATALOG[q].free), ...all.filter((q) => CATALOG[q].free)]) if (!add.some((q) => clash(q, k)) && Math.random() < often(CATALOG[k])) add.push(k);
   for (const k of kinds()) delete look.clothes[k];
-  for (const k of add) { look.clothes[k] = garment(k); if (Math.random() < (CATALOG[k].fabric === 'denim' ? 0.3 : 0.65)) look.clothes[k].color = one(dyes); }
+  for (const k of add) { look.clothes[k] = garment(k); const { ways } = CATALOG[k]; if (ways) look.clothes[k].color = one(Object.values(ways)).color; else if (Math.random() < (CATALOG[k].fabric === 'denim' ? 0.3 : 0.65)) look.clothes[k].color = one(dyes); }
   picked = null; dress(); openTab(tab); toast('Something different.', { label: 'Undo', run: () => { for (const k of kinds()) if (was[k]) look.clothes[k] = was[k]; else delete look.clothes[k]; dress(); openTab(tab); } });
 }
 async function share() {
@@ -542,7 +546,7 @@ async function start() {
   for (const { source: s } of look.tattoos) if (s.type === 'flash') flashArt(s.id);
   try { stage = new Stage($('stage')); } catch (e) { e.words = 'This browser can’t show 3D just now. Turn on graphics acceleration in its settings, or try another browser.'; throw e; } // while those load
   const [model] = await Promise.all([body, sums]); if (!model.knows(look.body)) await model.whole;
-  man = new Figure(stage, model); bikini = new Bikini(man); footwear = { boots: new Boots(man), loafers: new Loafers(man), runners: new Runners(man), zips: new Zips(man), socks: new Socks(man), hightops: new HighTops(man), mask: new Mask(man), balaclava: new Mask(man) }; // and what goes on the head
+  man = new Figure(stage, model); bikini = new Bikini(man); footwear = { boots: new Boots(man), loafers: new Loafers(man), runners: new Runners(man), zips: new Zips(man), socks: new Socks(man), hightops: new HighTops(man), skates: new Skates(man), cap: new Cap(man), dadcap: new Cap(man), mask: new Mask(man), balaclava: new Mask(man) }; // and what goes on the head, the caps first, as the masks and hoods go by them
   restJoints = structuredClone(model.joints);
   tattoos = new Tattoos(man);
   wardrobe = new Wardrobe(stage, man, worker);

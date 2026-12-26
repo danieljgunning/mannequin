@@ -192,6 +192,8 @@ export class Mask extends Extra {
       const T = P.map((_, i) => { const p = P[closed && i === 0 ? count - 1 : max(0, i - 1)], q = P[closed && i === count ? 1 : min(count, i + 1)]; return unit(q.map((v, c) => v - p[c])); });
       const out = [], thru = [], edge = [], fin = kind === 'fin';
       for (let i = 0; i <= count; i++) { const side = unit(cross(T[i], U[i])), rag = fin ? FIN + 0.0017 * wander(i * 0.17 + seed * 40) + 0.0008 * wander(i * 0.7) : 0.0009 * wander(i * 0.21 + seed * 7); if (fin) side[1] = side[2] = 0; const off = fin ? U[i] : kind === 'hem' ? side : side.map((v) => -v), t = fin ? unit(side) : U[i], lean = fin ? 0.0019 * wander(i * 0.12 + seed * 9) : 0; out.push(off); thru.push(t); edge.push(P[i].map((v, c) => v + off[c] * rag + t[c] * lean)); }
+      // Under a cap the seam over the crown lies flat, and goes in under its edge.
+      const { hat } = this.figure; if (hat && fin) for (let i = 0; i <= count; i++) { const k = 0.0125 * step(-0.012, -0.001, hat.above(P[i][1], P[i][2])); for (let c = 0; c < 3; c++) edge[i][c] -= out[i][c] * k; }
       l.off = out; l.edge = edge; l.thru = thru;
       for (let i = 0; i <= count; i++) for (let c = 0; c < 8; c++) { const q = (c / 8) * TAU, high = fin ? FIN * 0.60 : 0.0010, wide = fin ? 0.00115 + 0.0008 * (sin(q) < 0 ? 1 : 0) : 0.0012, cq = cos(q), sq = sin(q); put(trim, a++, edge[i].map((v, k) => v + thru[i][k] * cq * wide + out[i][k] * (sq - 1) * high), unit(thru[i].map((v, k) => v * cq + out[i][k] * sq * 0.5))); }
       const path = []; for (let s = 0; s <= l.stitches * 9; s++) {
@@ -223,6 +225,8 @@ export class Mask extends Extra {
     for (let j = 0; j <= LOW + HIGH; j++) { const a = j * W * 3, b = a + ROUND * 3, m = j === LOW + HIGH ? [0, 1, 0] : unit([0, 1, 2].map((c) => F[a + c] + F[b + c])); if (j === LOW + HIGH) for (let i = 0; i < W; i++) F.set(m, a + i * 3); else { F.set(m, a); F.set(m, b); } }
     cloth.stood.set(X); this.sew(X, F); this.figure.redraw();
   }
+
+  hatted() { this.fit(); }
 
   bend(poser) {
     if (!this.on) return;

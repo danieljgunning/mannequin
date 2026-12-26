@@ -14,6 +14,13 @@
 // Without `sew`, how it is made is in MAKE in tailoring.js: the skinny jeans and the shredded ones have more to them than numbers.
 const trousers = { cloth: true, layer: 0, feet: true, fabric: 'denim', thick: 0.0020, ease: 6 };
 
+/** The colourways of her denim shorts: the dye, the wrong side of the cloth that the turn-ups show, the thick thread, the thread of the fleur, and the crystals. */
+const SHORT = {
+  'Indigo': { color: '#22394a', inside: '#989ea1', thread: '#d9c6a8', lace: '#c3c2bd', gem: '#eef2f8' },
+  'Washed black': { color: '#1d1e21', inside: '#7d7f83', thread: '#b9b9b6', lace: '#d2d3d4', gem: '#cfd6e2' },
+  'Rose': { color: '#cf7f9c', inside: '#efd3dc', thread: '#fbf1ea', lace: '#fff6f2', gem: '#ffd3e2' },
+};
+
 export const RECIPES = {
   jeans: {
     item: { ...trousers, name: 'Baggy jeans', his: true, alone: true, color: '#34475f', length: 0.90, fit: 0.65 }, // worn instead of the shorts
@@ -28,6 +35,10 @@ export const RECIPES = {
   shreds: { // hers, under all the torn bands of shreds.js: far wider, rounded out below the knee and drawn in again at the hem
     item: { ...trousers, name: 'Shredded jeans', his: false, legs: true, torn: true, color: '#1b1b1d', length: 0.86, fit: 0.60 },
     spacing: 0.0190, cut: { high: 0.16, at: [[0.092, 0.140], [0.098, 0.146], [0.088, 0.128]], drop: [0.004, 0.030], seat: [0.004, 0.016], bow: [0.016, 0.034] },
+  },
+  cutoffs: { // her denim shorts. `short` has them cut by `cutoffs()` in cut.js: `side` is how much higher they end at the sides than between the legs, at both ends of Length. How they are sewn, and the turn-ups, studs and crystals, are in cutoffs.js
+    item: { name: 'Denim shorts', his: false, legs: true, studded: true, cloth: true, layer: 0, color: SHORT.Indigo.color, ways: SHORT, length: 0.25, fit: 0.15, fabric: 'denim', thick: 0.0019, ease: 5 },
+    spacing: 0.0110, cut: { short: true, high: 0.38, low: [0.026, 0.042], side: [0.077, 0.036], ease: [0.0015, 0.0085] },
   },
   skinny: { // close all the way to the knee, then straight. The spare length stacks in many small rings, as there is no room for big ones
     item: { ...trousers, name: 'Skinny jeans', his: true, alone: true, color: '#33465b', length: 1.00, fit: 0.20, thick: 0.0018, ease: 8 }, // the colour is the dye under all the wear in wash.js
