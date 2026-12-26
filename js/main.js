@@ -135,23 +135,33 @@ function putOn(k) {
   if (off.length) toast(`${off.map((q) => CATALOG[q].name).join(' and ')} taken off.`, { label: 'Undo', run: () => { for (const q of kinds()) if (was[q]) look.clothes[q] = was[q]; else delete look.clothes[q]; picked = off[0]; dress(); openTab('clothes'); } });
 }
 
+function takeOff(k) {
+  const it = look.clothes[k], again = () => { dress(); openTab('clothes'); }; delete lately[k]; lately[k] = it; delete look.clothes[k]; again();
+  toast(`${CATALOG[k].name} taken off.`, { label: 'Undo', run: () => { look.clothes[k] = it; for (const q of on()) if (clash(q, k)) delete look.clothes[q]; picked = k; again(); } });
+}
+
+/** A tick that shows on a colour: without one, black in Spotlight looks like an empty box. */
+const tick = (c = '#000000') => ([1, 3, 5].reduce((s, i, k) => s + parseInt(c.slice(i, i + 2), 16) * [0.3, 0.59, 0.11][k], 0) > 140 ? '#111' : '#fff');
 /** The colours something can be, and for what is tie-dyed, how each of them looks. */
 const coloured = ({ ways }) => (!ways ? { colors: DYES } : { colors: Object.fromEntries(Object.entries(ways).map(([n, w]) => [n, w.color])), looks: Object.fromEntries(Object.entries(ways).map(([n, { color, dye }]) => { const [a, b, c] = dye || []; return [n, dye ? `linear-gradient(135deg, ${a} 22%, ${b} 42%, ${c} 54%, ${b} 68%, ${a} 88%)` : color]; })) });
 function clothesSheet() {
   const now = on(); if (!now.includes(picked)) picked = now[0] ?? kinds()[0];
   const k = picked, def = CATALOG[k], it = now.includes(k) && look.clothes[k], again = () => { dress(); openTab('clothes'); };
   const RAIL = 'The rail', section = (q) => CATALOG[q].section || RAIL;
-  const racks = [...new Set(kinds().map(section))].map((name) => h('div', { class: 'group rack', role: 'group', 'aria-label': name }, h('h2', {}, name), kinds().filter((q) => section(q) === name).map((q) => { const worn = now.includes(q); return h('button', { type: 'button', 'aria-pressed': String(worn), ...(worn && q === k && { 'aria-current': 'true' }), 'data-kind': q, '--c': worn ? look.clothes[q].color : 'none', onclick: () => { if (!worn) putOn(q); picked = q; again(); if (closeUp() !== stage.current && /close|feet|head/.test(stage.current)) lookFrom('close'); } }, h('span', { class: 'dye' }), CATALOG[q].name); })));
+  const racks = [...new Set(kinds().map(section))].map((name) => h('div', { class: 'group rack', role: 'group', 'aria-label': name }, h('h2', {}, name), kinds().filter((q) => section(q) === name).map((q) => { const worn = now.includes(q); const wear = () => { putOn(q); show(); }, show = () => { picked = q; again(); if (closeUp() !== stage.current && /close|feet|head/.test(stage.current)) lookFrom('close'); };
+    // The box puts a piece on and takes it off, whatever is picked. So does the name, but for one that is on and not picked, which it picks first.
+    return h('div', { class: 'peg' }, h('button', { type: 'button', class: 'box', role: 'checkbox', 'aria-checked': String(worn), 'aria-label': `Wear ${CATALOG[q].name.toLowerCase()}`, title: worn ? 'Take it off' : 'Put it on', 'data-box': q, '--c': worn ? look.clothes[q].color : 'transparent', '--tick': tick(look.clothes[q]?.color), onclick: () => (worn ? takeOff(q) : wear()) }, h('span', { class: 'dye' })),
+      h('button', { type: 'button', 'aria-pressed': String(worn), ...(worn && q === k && { 'aria-current': 'true' }), 'data-kind': q, onclick: () => (!worn ? wear() : q === k ? takeOff(q) : show()) }, CATALOG[q].name)); })));
   const cut = (key) => (v) => { it[key] = v; clearTimeout(cut.t); cut.t = setTimeout(dress, 120); };
   const right = !it ? [h('h3', {}, 'Nothing on'), h('p', { class: 'note' }, 'Pick something from the rail to dress the mannequin.')] : [
     h('h3', {}, def.name),
-    h('div', { class: 'group' }, swatches({ label: def.ways ? 'Colourway' : 'Colour', ...coloured(def), value: it.color, onpick: (c) => { it.color = c; dress(); $('left').querySelector(`[data-kind="${k}"]`)?.style.setProperty('--c', c); stage.invalidate(); } })),
+    h('div', { class: 'group' }, swatches({ label: def.ways ? 'Colourway' : 'Colour', ...coloured(def), value: it.color, onpick: (c) => { it.color = c; dress(); $('left').querySelector(`[data-box="${k}"]`)?.style.setProperty('--c', c); $('left').querySelector(`[data-box="${k}"]`)?.style.setProperty('--tick', tick(c)); stage.invalidate(); } })),
     def.hood && h('div', { class: 'group' }, pair({ label: 'Hood', options: { down: 'Down', up: 'Up' }, value: it.up ? 'up' : 'down', onpick: (v) => { it.up = v === 'up'; dress(); } })),
     def.opens && h('div', { class: 'group' }, pair({ label: 'Front', options: { shut: 'Buttoned', open: 'Open' }, value: it.open ? 'open' : 'shut', onpick: (v) => { it.open = v === 'open'; dress(); } })),
     def.opens && h('div', { class: 'group' }, pair({ label: 'Sleeves', options: { down: 'Down', up: 'Rolled up' }, value: it.rolled ? 'up' : 'down', onpick: (v) => { it.rolled = v === 'up'; dress(); } })),
     def.cloth && h('div', { class: 'group' }, tape({ label: 'Length', value: it.length, min: 0, max: 1, rest: def.length, show: percent, oninput: cut('length') }),
       tape({ label: 'Looseness', value: it.fit, min: 0, max: 1, rest: def.fit, show: percent, oninput: cut('fit') })),
-    h('div', { class: 'group' }, h('button', { type: 'button', class: 'plain', onclick: () => { lately[k] = it; delete look.clothes[k]; again(); toast(`${def.name} taken off.`, { label: 'Undo', run: () => { look.clothes[k] = it; for (const q of on()) if (clash(q, k)) delete look.clothes[q]; picked = k; again(); } }); } }, 'Take it off')),
+    h('div', { class: 'group' }, h('button', { type: 'button', class: 'plain', onclick: () => takeOff(k) }, 'Take it off')),
   ];
   calls = it && def.cloth ? [{ el: right[0], side: 'right', slot: k }] : [];
   return { left: racks, right, foot: [
