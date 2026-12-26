@@ -14,6 +14,10 @@ Then open http://localhost:8123 (pass another port as an argument if needed). `s
 
 The page needs an internet connection: three.js 0.188.0 comes from jsDelivr through the import map in `index.html`, and the fonts come from Google Fonts.
 
+## The live site
+
+GitHub Pages publishes `main` at https://danieljgunning.github.io/mannequin/, usually within a minute of a push. It lets browsers keep files for ten minutes, so the owner once saw the old page after a push: `sw.js` is there to stop that. `index.html` leaves it out on localhost. After a push, open the live page and check that it is the new one.
+
 ## Check a change
 
 There are no automated tests, so check in the browser with the console open:
@@ -46,6 +50,7 @@ There are no automated tests, so check in the browser with the console open:
 
 | File | Job |
 | --- | --- |
+| `sw.js` | On the live site only: asks whether each of our files has changed before the browser uses a saved one |
 | `js/main.js` | Entry point. Builds the panels for each tab, handles the pointer, connects `look` to the 3D parts |
 | `js/state.js` | Default look, save and load, upgrading older saved looks |
 | `js/ui.js` | DOM helper `h()` and controls: `tape` (slider), `chips`, `pair` (one button in two halves), `swatches`, `check`, `toast` |
