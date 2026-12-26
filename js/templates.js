@@ -78,7 +78,8 @@ export function layOut(id, tattoos, joints, names, ink) {
 }
 
 /** A little front and back view of the figure as it is now, wearing `list`. */
-export function preview(list, tattoos, tall = 280) {
+export async function preview(list, tattoos, tall = 280) {
+  const px = 96, art = await Promise.all(list.map((t) => flashArt(t.source.id, px)));
   const { man } = tattoos, { posed } = man.body, { rest: P, restNormals: N } = man, idx = man.mesh.geometry.index.array, { start, list: near } = tattoos.neighbours();
   const c = document.createElement('canvas'), g = c.getContext('2d'), wide = Math.round(tall * 0.4), k = tall / 1.76;
   c.width = wide * 2; c.height = tall;
@@ -90,7 +91,7 @@ export function preview(list, tattoos, tall = 280) {
       if ((bx - ax) * (dy - ay) - (by - ay) * (dx - ax) < 0) { g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(dx, dy); }
     }
     g.fill(); g.lineWidth = 0.7; g.strokeStyle = '#c4c4c4'; g.stroke();
-    for (const t of list) {
+    for (const [i, t] of list.entries()) {
       const s = tattoos.nearest(t.at); if (N[s * 3 + 2] * view < 0.05) continue;
       // How the skin there lies on the page, from the points round it.
       const [x, y] = tattoos.axes(s), m = [0, 0, 0], q = [0, 0, 0, 0];
@@ -99,10 +100,10 @@ export function preview(list, tattoos, tall = 280) {
         m[0] += a * a; m[1] += a * b; m[2] += b * b; q[0] += dx * a; q[1] += dx * b; q[2] += dy * a; q[3] += dy * b;
       }
       const det = m[0] * m[2] - m[1] * m[1], M = [(q[0] * m[2] - q[1] * m[1]) / det, (q[1] * m[0] - q[0] * m[1]) / det, (q[2] * m[2] - q[3] * m[1]) / det, (q[3] * m[0] - q[2] * m[1]) / det];
-      const l = t.size / 100 / man.scale, r = Math.cos(t.rot), u = Math.sin(t.rot), f = t.flip ? -1 : 1, px = 96;
+      const l = t.size / 100 / man.scale, r = Math.cos(t.rot), u = Math.sin(t.rot), f = t.flip ? -1 : 1;
       const ex = [r * f, u * f], ey = [u, -r]; // across and down the artwork, on the skin
       g.save(); g.setTransform(((M[0] * ex[0] + M[1] * ex[1]) * l) / px, ((M[2] * ex[0] + M[3] * ex[1]) * l) / px, ((M[0] * ey[0] + M[1] * ey[1]) * l) / px, ((M[2] * ey[0] + M[3] * ey[1]) * l) / px, X(s), Y(s));
-      const art = flashArt(t.source.id, px); for (let i = 0; i < 2; i++) g.drawImage(art, -px / 2, -px / 2); // twice, or fine lines are lost at this size
+      for (let n = 0; n < 2; n++) g.drawImage(art[i], -px / 2, -px / 2); // twice, or fine lines are lost at this size
       g.restore();
     }
   });

@@ -18,6 +18,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sculpt import refine  # noqa: E402
+from squeeze import load  # noqa: E402
 
 FOLD = (0.070, 0.785)  # a place on the fold on her usual body, across and up, by which it is found on every other
 BELOW = 0.058  # the thigh is fullest this far beneath it, in metres on a figure 172 cm tall. The line starts there
@@ -87,7 +88,7 @@ def tucked(her, shapes, quads):
 def patch(src, dst):
     import pack
     from stance import LOWER
-    raw = Path(src).read_bytes()
+    raw = load(src)
     at = 4 + struct.unpack("<I", raw[:4])[0]
     h = json.loads(raw[4:at])
     if h.get("tuck"):

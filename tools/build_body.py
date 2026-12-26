@@ -17,6 +17,7 @@ rigs/default_weights.mhw and targets/. Takes about 30 seconds.
     stance.py   from the library's pose to a relaxed stand
     sculpt.py   the page's own smoothing, and the soft shade in hollows
     pack.py     writes the file
+    squeeze.py  how it is packed, small and with her first, for the page to load
     check.py    looks over a finished file
 """
 import argparse

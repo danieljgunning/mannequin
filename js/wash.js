@@ -1,7 +1,6 @@
 // How his skinny jeans have been worn: where they are rubbed pale, dirty and grimy, and how the creases lie. All of it was
 // measured or traced from the owner's photo and is kept in that photo's own numbers, then painted into one picture that the
 // shader in tailoring.js lays over the dye, so the colour underneath can be changed.
-import * as THREE from 'three';
 
 // The broad patches: each leg from its outside to its inside, and from the waistband down to the hem. A digit runs from 0 to z.
 const ACROSS = 24, TALL = 128;
@@ -62,10 +61,8 @@ const place = (leg, x, y) => {
 };
 
 const W = 160, H = 1024;
-let made;
 /** Four legs side by side: the front of each, as in the photo, then the back. Red is rubbed, green dirt, blue grime, and alpha how high the creases stand. */
 export function wash() {
-  if (made) return made;
   const px = new Float32Array(W * 4 * H * 4), grid = [CELLS.rubbed, CELLS.dirt, CELLS.grime].map((two) => two.map((t) => t.split(' ').map((row) => Array.from(row, (c) => parseInt(c, 36) / 35))));
   const cell = (n, leg, u, v) => { // smoothly between the cells
     const a = clamp(u * ACROSS - 0.5, 0, ACROSS - 1.001), b = clamp(v * TALL - 0.5, 0, TALL - 1.001), i = a | 0, j = b | 0, s = (t) => t * t * (3 - 2 * t), f = s(a - i), g = s(b - j), m = grid[n][leg];
@@ -103,6 +100,5 @@ export function wash() {
   const rub = (o, m) => { m = Math.min(1, m * 1.45); px[o] += (0.80 - px[o]) * m; px[o + 2] *= 1 - 0.9 * m; px[o + 3] += 0.55 * m; };
   draw(RUB, rub); draw(BEHIND, rub, true);
   const data = new Uint8Array(px.length); for (let i = 0; i < px.length; i++) data[i] = Math.round(clamp(i % 4 === 3 ? 0.5 + px[i] * 0.5 : px[i], 0, 1) * 255);
-  made = new THREE.DataTexture(data, W * 4, H, THREE.RGBAFormat); made.magFilter = THREE.LinearFilter; made.minFilter = THREE.LinearMipmapLinearFilter; made.generateMipmaps = true; made.needsUpdate = true;
-  return made;
+  return { data, width: W * 4, height: H };
 }

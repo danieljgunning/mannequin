@@ -53,9 +53,7 @@ export function tape({ label, value, min = -1, max = 1, step = 0.01, rest = 0, n
   const less = button('\u2212', -1, 'Less'), more = button('+', 1, 'More');
   const back = h('button', { type: 'button', class: 'back', 'aria-label': `Reset ${label}`, onclick: () => { reset(); input.focus({ preventScroll: true }); } }, 'Reset');
   const el = h('div', { class: 'tape' }, h('span', { class: 'name' }, label), back, out, h('div', { class: 'line' }, less, input, more));
-  paint();
-  el.set = (v) => { input.value = v; paint(); };
-  el.refresh = paint; el.input = input;
+  paint(); el.input = input;
   return el;
 }
 

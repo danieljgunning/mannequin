@@ -3,6 +3,9 @@
 // The spine and head turn by set angles. Feet are given places to be and arms a way to hang, and the limbs
 // are worked out from those, so that they still stand and clear the body on a longer, fuller or broader figure.
 
+import { digest, once } from './kept.js';
+import { slowly } from './pace.js';
+
 /** Angles in degrees: turn is to her left, bow is forwards, tip is towards her right. Steps and shifts in metres. */
 export const POSES = {
   // She stands as she was made. He stands easy: the weight mostly on his right leg, the other foot a little out and forward,
@@ -80,49 +83,54 @@ const SPINE = ['spine05', 'spine04', 'spine03', 'spine02', 'spine01'], NECK = ['
 const HAND = { long: unit([0, -0.975, 0.2]), thumb: [-0.30, 0.1, 0.95] }, HANG = -0.56;
 
 export class Poser {
-  constructor(body) {
-    this.body = body; this.pose = POSES.stand; this.was = null; this.amount = 1; // how far it has gone from `was` to `pose`
+  /** `rest` is the plain body, which the bones are worked out on. */
+  constructor(body, rest) {
+    this.body = body; this.rest = rest; this.pose = POSES.stand; this.was = null; this.amount = 1; // how far it has gone from `was` to `pose`
     this.names = body.bones.map(([n]) => n); this.up = body.bones.map(([, p]) => p);
     this.at = Object.fromEntries(this.names.map((n, i) => [n, i]));
   }
 
-  /** Each point's four strongest bones, smoothed like the surface. Worked out when first needed. */
-  learn() {
-    const { body } = this, B = this.names.length, V = body.coarseCount, n = body.count, all = new Float32Array(n * B), rough = new Float32Array(V * B);
+  /** Each point's four strongest bones, for bending the skin. Worked out ahead if there is time, or else when first needed. */
+  ready() { return (this.coming ||= slowly(once(`bones ${digest(this.rest.positions)}`, ['pose.js', 'body.js'], () => this.learning())).then((it) => { if (!this.which) this.know(it); })); }
+  learn() { const work = this.learning(); let r; do r = work.next(); while (!r.done); this.know(r.value); }
+  know({ which, share, seams }) { this.which = which; this.share = share; this.seams = seams; this.turns = new Float32Array(this.body.count * 8); }
+  /** They are smoothed like the surface. */
+  *learning() {
+    const { body, rest } = this, B = this.names.length, V = body.coarseCount, n = body.count, all = new Float32Array(n * B), rough = new Float32Array(V * B);
     for (let i = 0; i < V * 4; i++) rough[(i >> 2) * B + body.follows[i]] += body.share[i] / 255;
     // Each bend is spread over a little more skin than the library does, or a turned neck and the armpits crease. Not the hands.
-    const { ends } = body, fixed = Uint8Array.from({ length: V }, (_, v) => { for (let b = 0; b < B; b++) if (/wrist|finger|thumb/.test(this.names[b]) && rough[v * B + b] > 0.02) return 1; return 0; });
-    for (let t = 0; t < 8; t++) {
-      const was = rough.slice(), n = new Float32Array(V).fill(1);
-      for (let e = 0; e < ends.length; e += 2) { const p = ends[e], q = ends[e + 1]; n[p]++; n[q]++; for (let b = 0; b < B; b++) { rough[p * B + b] += was[q * B + b]; rough[q * B + b] += was[p * B + b]; } }
-      for (let v = 0; v < V; v++) for (let b = 0; b < B; b++) rough[v * B + b] = fixed[v] ? was[v * B + b] : rough[v * B + b] / n[v];
-    }
+    const { ends } = body, hand = this.names.map((n) => /wrist|finger|thumb/.test(n)), first = new Uint32Array(V + 1), next = new Uint32Array(ends.length); // each point's neighbours, from `first` on
+    for (const v of ends) first[v + 1]++; for (let v = 0; v < V; v++) first[v + 1] += first[v];
+    { const at = first.slice(); for (let e = 0; e < ends.length; e += 2) { next[at[ends[e]]++] = ends[e + 1]; next[at[ends[e + 1]]++] = ends[e]; } }
+    /** Take each of some points part of the way to the average of itself and its neighbours, over and over. */
+    const relax = function* (rounds, some, far) { const was = new Float32Array(V * B), sum = new Float32Array(B); was.set(rough); for (let t = 0; t < rounds; t++, yield) {
+      for (const v of some) { const o = v * B, k = 1 / (1 + first[v + 1] - first[v]), f = far[v]; for (let b = 0; b < B; b++) sum[b] = was[o + b]; for (let i = first[v]; i < first[v + 1]; i++) { const q = next[i] * B; for (let b = 0; b < B; b++) sum[b] += was[q + b]; } for (let b = 0; b < B; b++) rough[o + b] = was[o + b] + f * (sum[b] * k - was[o + b]); }
+      for (const v of some) for (let b = v * B; b < v * B + B; b++) was[b] = rough[b];
+    } };
+    const every = Uint32Array.from({ length: V }, (_, v) => v); yield* relax(8, every.filter((v) => !hand.some((is, b) => is && rough[v * B + b] > 0.02)), new Float32Array(V).fill(1));
     // Wider still round the neck and shoulders, or turning the head draws lines in the skin.
-    const S = body.joints['l-shoulder'], loose = Float32Array.from({ length: V }, (_, v) => clamp((body.positions[v * 3 + 1] - S[1] + 0.14) / 0.05, 0, 1) * clamp((S[0] + 0.09 - Math.abs(body.positions[v * 3])) / 0.06, 0, 1) * clamp((body.joints.neck[1] + 0.09 - body.positions[v * 3 + 1]) / 0.03, 0, 1));
-    for (let t = 0; t < 24; t++) {
-      const was = rough.slice(), sum = rough.slice(), n = new Float32Array(V).fill(1);
-      for (let e = 0; e < ends.length; e += 2) { const p = ends[e], q = ends[e + 1]; if (!loose[p] && !loose[q]) continue; n[p]++; n[q]++; for (let b = 0; b < B; b++) { sum[p * B + b] += was[q * B + b]; sum[q * B + b] += was[p * B + b]; } }
-      for (let v = 0; v < V; v++) if (loose[v]) for (let b = 0; b < B; b++) rough[v * B + b] = was[v * B + b] + loose[v] * (sum[v * B + b] / n[v] - was[v * B + b]);
-    }
+    const { positions: P, joints: J } = rest, S = J['l-shoulder'], loose = Float32Array.from({ length: V }, (_, v) => clamp((P[v * 3 + 1] - S[1] + 0.14) / 0.05, 0, 1) * clamp((S[0] + 0.09 - Math.abs(P[v * 3])) / 0.06, 0, 1) * clamp((J.neck[1] + 0.09 - P[v * 3 + 1]) / 0.03, 0, 1));
+    yield* relax(24, every.filter((v) => loose[v]), loose);
     const some = new Float32Array(V * 3), fine = new Float32Array(n * 3);
-    for (let b = 0; b < B; b += 3) {
+    for (let b = 0; b < B; b += 3, yield) {
       for (let v = 0; v < V; v++) for (let k = 0; k < 3; k++) some[v * 3 + k] = b + k < B ? rough[v * B + b + k] : 0;
       body.subdivide(some, fine);
       for (let v = 0; v < n; v++) for (let k = 0; k < 3 && b + k < B; k++) all[v * B + b + k] = fine[v * 3 + k];
     }
-    this.which = new Uint8Array(n * 4); this.share = new Float32Array(n * 4); this.turns = new Float32Array(n * 8);
-    for (let v = 0; v < n; v++) {
+    const which = new Uint8Array(n * 4), share = new Float32Array(n * 4), strongest = (v) => {
       let sum = 0;
-      for (let k = 0; k < 4; k++) { let best = 0, most = -1; for (let b = 0; b < B; b++) if (all[v * B + b] > most) { most = all[v * B + b]; best = b; } this.which[v * 4 + k] = best; this.share[v * 4 + k] = Math.max(0, most); sum += Math.max(0, most); all[v * B + best] = -1; }
-      for (let k = 0; k < 4; k++) this.share[v * 4 + k] /= sum;
-    }
+      for (let k = 0; k < 4; k++) { let best = 0, most = -1; for (let b = 0; b < B; b++) if (all[v * B + b] > most) { most = all[v * B + b]; best = b; } which[v * 4 + k] = best; share[v * 4 + k] = Math.max(0, most); sum += Math.max(0, most); all[v * B + best] = -1; }
+      for (let k = 0; k < 4; k++) share[v * 4 + k] /= sum;
+    };
+    for (let v = 0; v < n; v++) { strongest(v); if (v % 2000 === 0) yield; }
     // A joint with no marker of its own sits in the middle of the skin that its two bones share.
-    this.seams = {};
+    const seams = {};
     for (const b of [...SPINE, ...NECK, ...['L', 'R'].flatMap((s) => ['fingers1.', 'fingers2.', 'fingers3.', 'thumb1.', 'thumb2.'].map((f) => f + s))]) {
       const i = this.at[b], p = this.up[i], list = [];
       for (let v = 0; v < V; v++) { const w = rough[v * B + i] * rough[v * B + p]; if (w > 0.02) list.push([v, w]); }
-      this.seams[b] = list;
+      seams[b] = list;
     }
+    return { which, share, seams };
   }
 
   /** Where every joint is on the standing body, arms hanging. */

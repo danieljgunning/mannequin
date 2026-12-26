@@ -1,9 +1,13 @@
 // Background thread: cuts garments and runs the cloth, so the page never waits.
-import { measureBody, cutGarment } from './cut.js';
+import { measureBody, cutGarment, covering } from './cut.js';
 import { Collider, Garment, World, gateOf } from './solver.js';
+import { Smoother, vertexNormals } from './smooth.js';
+import { digest, keep, recall, written } from '../kept.js';
 
-const world = new World();
+const world = new World(), making = written('cloth/cut.js', 'cloth/mesher.js', 'cloth/solver.js', 'cloth/worker.js');
 let body = null, tailor = null, angle = 0;
+/** The body's measurements, taken when they are first wanted. */
+const measured = () => (tailor ||= ((b) => () => (b.sizes ||= measureBody(b)))({ ...body, sizes: null }));
 
 /** Skin and inner layers sit in a little wherever something is worn over them. */
 const SKIN = 0.0065, LAYER = 0.005;
@@ -11,17 +15,26 @@ const SKIN = 0.0065, LAYER = 0.005;
  *  hangs below where it was cut. A garment is not recut when the body changes, so this goes by
  *  the body it was cut on. */
 function coverage(mesh, fall = 0) {
-  const P = (mesh.cutOn ||= body.positions), out = new Float32Array(body.arm.length), { waist } = mesh.marks, long = Math.max(0.05, waist - mesh.hem);
-  for (let i = 0; i < out.length; i++) { const y = P[i * 3 + 1], k = (mesh.covers(P[i * 3], y + fall * Math.max(0, Math.min(1, (waist - y) / long)), P[i * 3 + 2], Math.abs(body.arm[i])) - 0.003) / 0.03; out[i] = k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k); }
+  const P = mesh.cutOn, covers = (mesh.covers ||= mesh.inside()), out = new Float32Array(body.arm.length), { waist } = mesh.marks, long = Math.max(0.05, waist - mesh.hem);
+  for (let i = 0; i < out.length; i++) { const y = P[i * 3 + 1], k = (covers(P[i * 3], y + fall * Math.max(0, Math.min(1, (waist - y) / long)), P[i * 3 + 2], Math.abs(body.arm[i])) - 0.003) / 0.03; out[i] = k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k); }
   return out;
 }
 function tuck() {
   const all = world.list(), skin = new Float32Array(body.arm.length), cloth = {};
   for (let i = 0; i < skin.length; i++) { let most = 0, sum = 0; for (const g of all) { const a = g.cover[i]; sum += a; if (a > most) most = a; } skin[i] = most * SKIN + (sum - most) * LAYER; }
   // Cloth borrows the answer from the skin it was cut round.
-  for (const g of all) { const out = (cloth[g.id] = new Float32Array(g.n)); for (const o of all) if (o.layer > g.layer) for (let i = 0; i < g.n; i++) out[i] += LAYER * o.cover[g.tie[i * 3]]; }
+  for (const g of all) { const out = (cloth[g.id] = new Float32Array(g.n)); for (const o of all) if (o.layer > g.layer) for (let i = 0; i < g.n; i++) out[i] += LAYER * o.cover[g.tie[i * 3]]; cloth[g.id] = g.net.run(out, new Float32Array(g.net.count), 1); }
   postMessage({ type: 'tuck', skin, cloth });
 }
+
+let spare = []; // lists of numbers the page has finished with, to fill again
+const blank = (n) => { const i = spare.findIndex((a) => a.length === n); return i < 0 ? new Float32Array(n) : spare.splice(i, 1)[0]; };
+/** A garment as it is drawn: smoothed, with its edges turned under and the way every point faces. `x` is the net itself, for what is sewn on. */
+function drawn({ id, key, net, x, ease, thick }) {
+  const p = net.run(ease ? net.ease(x, ease) : x, blank(net.count * 3)), normals = vertexNormals(p, net.skin, blank(net.count * 3)); net.turn(p, normals, thick);
+  return { id, key, x: x.slice(), p, normals };
+}
+const buffers = (o) => Object.values(o).filter((a) => a.buffer).map((a) => a.buffer);
 
 /** Once cloth has settled, go by where the hems really are. */
 function settleHems() {
@@ -34,6 +47,22 @@ function settleHems() {
     g.hemmed = changed = true; g.cover = coverage(g.mesh, Math.max(0, drops[drops.length >> 3] || 0));
   }
   if (changed) tuck();
+}
+
+const shape = () => (body.mark ||= digest(body.positions));
+/** What clothes are being worn on what, to know them by next time. It is nothing if one was cut before the body last changed: that would be cut afresh. */
+const outfit = () => (world.list().every((g) => g.cutFor === shape()) ? digest(...world.list().map((g) => g.mark), body.posed, body.solid, world.gate?.p, `${world.floor}`) : null);
+/** Hang the clothes the way they hung when they had settled before, if they ever have. */
+async function hangAsBefore() {
+  const key = outfit(), was = key && (await recall(key)); if (!was) return false;
+  for (const g of world.garments.values()) { const { x, cover } = was[g.id]; g.x.set(x); g.prev.set(x); g.v.fill(0); g.normals(); g.rested = x; g.cover = cover; g.hemmed = g.moved = g.asleep = true; }
+  return true;
+}
+let plain = true; // whether the clothes have only been put on, and not blown about or pulled
+function keepHang() {
+  const key = plain && outfit(); if (!key || key === keepHang.last) return; keepHang.last = key;
+  for (const g of world.garments.values()) if (g.unkept) { const { covers, inside, cutOn, ...mesh } = g.mesh; keep(g.mark, mesh); g.unkept = false; }
+  keep(key, Object.fromEntries([...world.garments.values()].map((g) => [g.id, { x: g.x, cover: g.cover }])));
 }
 
 /** The posed forearm and hand as three slabs, for keeping skirts on the inside of them. */
@@ -70,7 +99,7 @@ const poseInto = (src, arm, out, share = 1) => {
 function reshape(m) {
   body.positions = m.positions; body.posed = m.posed; body.normals = m.normals; body.joints = m.joints; body.top = m.top; angle = body.angle = m.angle; body.bent = m.bent; body.stood = m.stood; body.solid = m.solid; world.gate = m.gate || null; world.floor = body.floor = m.floor || 0;
   body.collider.move(m.solid || m.posed, m.normals, body.arm, m.joints.crotch[1]);
-  tailor = null;
+  tailor = body.mark = null; plain = true;
   world.guard = m.bent ? null : armGuard(); // those slabs are for arms that hang
   for (const g of world.garments.values()) { g.refit(body); g.hemmed = false; }
 }
@@ -111,38 +140,44 @@ const handlers = {
     for (let k = 1; k < steps; k++) { reshape(between(was, m, k / steps)); world.step(); world.step(); }
     reshape(m);
   },
-  dress({ id, key, kind, opts, layer, fabric }) {
-    tailor ||= measureBody(body);
-    const mesh = cutGarment(tailor, kind, opts), g = new Garment(id, mesh, layer, body);
-    g.setFabric(fabric); g.key = key; g.cover = coverage(mesh);
+  async dress({ id, key, kind, opts, layer, fabric, ease, thick }) {
+    const sizes = measured(), made = await making, mark = made && digest(made, kind, JSON.stringify(opts), shape()), before = mark && (await recall(mark)), mesh = before || cutGarment(sizes(), kind, opts);
+    mesh.cutOn = body.positions; mesh.inside = () => covering(sizes(), kind, opts); plain = true;
+    const g = new Garment(id, mesh, layer, body);
+    g.setFabric(fabric); g.key = key; g.mark = mark; g.cutFor = shape(); g.unkept = !before; spare = [];
+    const net = (g.net = new Smoother(mesh.index, g.n)), info = new Float32Array(g.n * 4); g.ease = ease; g.thick = thick;
     world.garments.set(id, g);
-    world.forget(); world.wakeAll(); if (mesh.feet) stepIn();
+    world.forget(); world.wakeAll(); if (!mark || !(await hangAsBefore())) { g.cover = coverage(mesh); if (mesh.feet) stepIn(); }
     const { index, position, edge, head, tail, lay, round, marks } = mesh;
-    postMessage({ type: 'cut', id, key, index, rest: position, edge, head, tail, lay, round, marks, x: g.x.slice() });
+    for (let i = 0; i < g.n; i++) info.set([round ? round[i * 2] : edge[i], round ? round[i * 2 + 1] : 0, head[i], tail[i]], i * 4);
+    const whole = (a, size) => net.run(a, new Float32Array(net.count * size), size), look = { index: net.index, aRest: whole(position, 3), aLay: whole(lay, 4), aInfo: whole(info, 4), ...drawn(g) };
+    postMessage({ type: 'cut', marks, skin: net.skin, net: { index, rest: position, head }, ...look }, buffers(look));
     tuck();
   },
-  undress({ id }) { world.garments.delete(id); world.forget(); world.wakeAll(); tuck(); },
-  fabric({ id, fabric }) { world.forget(); world.garments.get(id)?.setFabric(fabric); },
-  air({ gust, angle: a }) { world.gust = gust; world.windAngle = a; world.wakeAll(); },
+  async undress({ id }) { world.garments.delete(id); world.forget(); world.wakeAll(); if (world.garments.size) await hangAsBefore(); tuck(); },
+  air({ gust, angle: a }) { if (!gust && !world.gust) return; plain = false; world.gust = gust; world.windAngle = a; world.wakeAll(); },
   grab({ id, at }) {
     const g = world.garments.get(id);
     if (!g) return;
     const points = [];
     for (let i = 0; i < g.n; i++) { const dx = g.x[i * 3] - at[0], dy = g.x[i * 3 + 1] - at[1], dz = g.x[i * 3 + 2] - at[2], d = Math.hypot(dx, dy, dz); if (d < 0.04) points.push([i, 0.35 * (1 - d / 0.04), dx, dy, dz]); }
-    world.grab = { id, at, points }; world.forget(); world.wakeAll();
+    world.grab = { id, at, points }; plain = false; world.forget(); world.wakeAll();
   },
   drag({ at }) { if (world.grab) world.grab.at = at; world.garments.get(world.grab?.id)?.wake(); },
   release() { world.grab = null; world.wakeAll(); },
-  tick({ steps, spin, turn, settling, heading = 0 }) {
+  tick({ steps, spin, turn, settling, heading = 0, done = [] }) {
+    spare.push(...done);
     world.heading = heading;
     world.spin = spin; world.turn = turn; world.settling = settling;
-    if (Math.abs(spin) > 0.01 || Math.abs(turn) > 0.05) world.wakeAll();
+    if (Math.abs(spin) > 0.01 || Math.abs(turn) > 0.05) { plain = false; world.wakeAll(); }
     const t = performance.now();
     let ran = 0;
-    if (!world.still()) for (; ran < steps; ran++) { world.step(); if (!settling && performance.now() - t > 14) { ran++; break; } }
-    if (ran && world.still()) settleHems();
-    const cloth = ran ? world.list().filter((g) => g.moved).map((g) => { g.moved = false; return { id: g.id, key: g.key, x: g.x.slice() }; }) : [];
-    postMessage({ type: 'frame', cloth, still: world.still(), settling, ms: performance.now() - t, ran }, cloth.map((c) => c.x.buffer));
+    if (!world.still()) for (; ran < steps; ran++) { world.step(); if (performance.now() - t > (settling ? 500 : 14)) { ran++; break; } }
+    if (ran && world.still()) { settleHems(); keepHang(); }
+    const cloth = world.list().filter((g) => g.moved).map((g) => { g.moved = false; return drawn(g); });
+    postMessage({ type: 'frame', cloth, still: world.still(), settling }, cloth.flatMap(buffers));
   },
 };
-onmessage = (e) => handlers[e.data.type](e.data);
+/** One thing at a time, in the order asked, though some of them have to wait for what was kept. */
+let line = Promise.resolve();
+onmessage = (e) => { line = line.then(() => handlers[e.data.type](e.data)).catch(reportError); };

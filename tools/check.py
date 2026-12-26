@@ -10,10 +10,11 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from squeeze import load  # noqa: E402
 
 
 def read(path):
-    raw = Path(path).read_bytes()
+    raw = load(path)
     n = struct.unpack("<I", raw[:4])[0]
     h, at = json.loads(raw[4:4 + n]), 4 + n
     get = lambda o, t, c: np.frombuffer(raw, t, c, at + o)

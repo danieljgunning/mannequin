@@ -2,9 +2,10 @@
 // raw edges outwards, white overlocking round every edge, and a growth of white blades airbrushed across each side.
 // It is a net laid once over the head: each point keeps the place on the skin it was found from, so it fits either of them.
 import * as THREE from 'three';
-import { vertexNormals } from './body.js';
+import { vertexNormals } from './cloth/smooth.js';
 import { dye } from './skin.js';
-import { material, sin, cos, abs, min, max, hypot, exp, PI, TAU, clamp, mix, step, cross, unit } from './shoes.js';
+import { digest, once } from './kept.js';
+import { Extra, material, sin, cos, abs, min, max, hypot, exp, PI, TAU, clamp, mix, step, cross, unit } from './shoes.js';
 
 const ROUND = 240, LOW = 72, HIGH = 60, W = ROUND + 1, N = W * (LOW + HIGH + 1); // points round, below the eyes, and from there to the crown
 const EYES = 0.100, HEM = 0.170; // how far the eyes are below the top of the head, and the hem below them
@@ -52,7 +53,7 @@ const DRIFT = [[156, 226, 56, .20], [262, 560, 52, .27], [200, 160, 46, .11], [4
 const SIDE = 1024, FROM = [70, 86], SPAN = 560; // the part of the photo the picture covers
 
 /** The design for one side, as how much white there is at each place. */
-export function design() {
+function* design() {
   const c = document.createElement('canvas'); c.width = c.height = SIDE; const g = c.getContext('2d', { willReadFrequently: true }), k = SIDE / SPAN;
   g.lineJoin = 'miter'; g.miterLimit = 3;
   const n = SIDE * SIDE, draw = (list) => {
@@ -65,20 +66,24 @@ export function design() {
     }
     const px = g.getImageData(0, 0, SIDE, SIDE).data, a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = px[i * 4] / 255; return a;
   };
-  const blur = (from, r) => {
-    let a = from; for (let pass = 0; pass < 4; pass++) { const b = new Float32Array(n), across = pass % 2, one = across ? SIDE : 1, line = across ? 1 : SIDE;
+  const blur = function* (from, r) {
+    let a = from; for (let pass = 0; pass < 4; pass++, yield) { const b = new Float32Array(n), across = pass % 2, one = across ? SIDE : 1, line = across ? 1 : SIDE;
       for (let j = 0; j < SIDE; j++) { let sum = 0; const o = j * line; for (let i = -r; i < SIDE; i++) { if (i + r < SIDE) sum += a[o + (i + r) * one]; if (i - r > 0) sum -= a[o + (i - r - 1) * one]; if (i >= 0) b[o + i * one] = sum / (2 * r + 1); } } a = b; }
     return a;
   };
   // Webbed: where two blades meet at a narrow angle, the corner fills in.
-  const flat = draw(BLADES), web = blur(flat, 4), gaps = draw(SLIVERS); for (let i = 0; i < n; i++) flat[i] = max(flat[i], step(0.54, 0.62, web[i])) * (1 - gaps[i]);
+  const flat = draw(BLADES), web = yield* blur(flat, 4), gaps = draw(SLIVERS); yield; for (let i = 0; i < n; i++) flat[i] = max(flat[i], step(0.54, 0.62, web[i])) * (1 - gaps[i]);
   // Sprayed, so the edges are soft, and whiter there than in the middle. Beyond them it fades away as a mist.
-  const soft = blur(flat, 2), wide = blur(flat, 6), mist = blur(flat, 24), out = new Uint8Array(n * 4);
-  for (let y = 0, i = 0; y < SIDE; y++) for (let x = 0; x < SIDE; x++, i++) {
+  const soft = yield* blur(flat, 2), wide = yield* blur(flat, 6), mist = yield* blur(flat, 24), out = new Uint8Array(n);
+  const row = (y) => { for (let x = 0, i = y * SIDE; x < SIDE; x++, i++) {
     let far = 0; for (const [a, b, r, s] of DRIFT) { const d = ((x / k + FROM[0] - a) ** 2 + (y / k + FROM[1] - b) ** 2) / (r * r); if (d < 5) far += s * exp(-d); }
-    const v = soft[i] * (0.58 + 1.05 * (1 - wide[i])) + (1 - soft[i]) * (0.14 * mist[i] + far * (1 - mist[i])); out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = clamp(v) * 255; out[i * 4 + 3] = 255;
-  }
-  const t = new THREE.DataTexture(out, SIDE, SIDE); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true; return t;
+    const v = soft[i] * (0.58 + 1.05 * (1 - wide[i])) + (1 - soft[i]) * (0.14 * mist[i] + far * (1 - mist[i])); out[i] = clamp(v) * 255;
+  } };
+  for (let y = 0; y < SIDE; y++) { row(y); if (y % 32 === 0) yield; }
+  return out;
+}
+function picture(d) {
+  const t = new THREE.DataTexture(d, SIDE, SIDE, THREE.RedFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true; return t;
 }
 let art; // the same for hers and his
 
@@ -98,7 +103,7 @@ const PAINT = `#include <roughnessmap_fragment>
     diffuseColor.rgb = mix(diffuseColor.rgb, uInk, p); roughnessFactor = mix(roughnessFactor, .85, p); }`;
 const knit = (inked) => {
   const ink = { value: new THREE.Color() }, m = material({ relief: KNIT, rub: 0, clip: inked ? 'if (vLay.w + .0005 * (mist(vLay.xy * 500.) - .5) < 0.) discard;' : '', roughness: 0.95, specularIntensity: 0.18, sheen: 0.28, sheenRoughness: 0.8 }); m.userData.ink = ink; m.userData.full = { value: 1 }; // black shows less than white does, so it goes on thicker
-  if (inked) { const base = m.onBeforeCompile, key = m.customProgramCacheKey(); m.customProgramCacheKey = () => `mask-${key}`; m.onBeforeCompile = (s) => { base(s); Object.assign(s.uniforms, { uArt: { value: (art ||= design()) }, uInk: ink, uFull: m.userData.full }); s.fragmentShader = s.fragmentShader.replace('#include <common>', 'uniform sampler2D uArt; uniform vec3 uInk; uniform float uFull;\n#include <common>').replace('#include <roughnessmap_fragment>', PAINT); }; }
+  if (inked) { const base = m.onBeforeCompile, key = m.customProgramCacheKey(); m.customProgramCacheKey = () => `mask-${key}`; m.onBeforeCompile = (s) => { base(s); Object.assign(s.uniforms, { uArt: { value: art }, uInk: ink, uFull: m.userData.full }); s.fragmentShader = s.fragmentShader.replace('#include <common>', 'uniform sampler2D uArt; uniform vec3 uInk; uniform float uFull;\n#include <common>').replace('#include <roughnessmap_fragment>', PAINT); }; }
   return m;
 };
 
@@ -106,11 +111,9 @@ const knit = (inked) => {
 const outside = (x, y) => { const { half, low, high, round } = SLOT, mid = (low + high) / 2 - 0.05 * abs(x), dx = abs(x) - half + round, dy = abs(y - mid) - (high - low) / 2 + round; return hypot(max(dx, 0), max(dy, 0)) + min(max(dx, dy), 0) - round; };
 const hem = (a) => HEM - 0.006 * sin(a) ** 2 + 0.0020 * wander(a * 5 + 20) + 0.0010 * wander(a * 17); // cut by hand
 
-export class Mask {
-  constructor(figure) { this.figure = figure; this.on = false; this.lift = 0; figure.followers.push(this); }
-
+export class Mask extends Extra {
   /** Lay the net on the plain body, looking outwards from the middle of the head for the skin. */
-  build() {
+  *build() {
     const { rest: P, body } = this.figure, I = body.index; let top = 0; for (let v = 0; v < body.count; v++) top = max(top, P[v * 3 + 1]);
     const eye = top - EYES, axis = (y) => mix(0.038, 0.014, step(eye - 0.05, eye - HEM, y)); this.eye = eye; this.axis = axis;
     const from = [], way = [], lay = (this.lay = new Float32Array(N * 4));
@@ -120,25 +123,30 @@ export class Mask {
       let x = ARC * abs(a), up = y; if (j > LOW) { const t = Math.acos(min(1, abs(cos(e) * sin(a)))), f = Math.atan2(sin(e), cos(e) * cos(a)); x = ARC * (PI / 2 - t * cos(f)); up = ARC * t * sin(f); }
       lay.set([x, up, 0, outside(WIDE * a, y + WIDE * e)], (j * W + i) * 4);
     }
-    // Each triangle of the skin is tried only against the lines that pass near it.
-    const hit = new Int32Array(N).fill(-1), far = new Float32Array(N), share = new Float32Array(N * 3), at = (v) => { const y = P[v * 3 + 1], x = P[v * 3]; if (y < eye) { const z = P[v * 3 + 2] - axis(y), a = Math.atan2(x, z); return [a, LOW * (1 - (eye - y) / hem(a))]; } const z = P[v * 3 + 2] - axis(eye); return [Math.atan2(x, z), LOW + (Math.atan2(y - eye, hypot(x, z)) / (PI / 2)) * HIGH]; };
-    for (let t = 0; t < I.length; t += 3) {
-      const V = [I[t], I[t + 1], I[t + 2]]; if (V.some((v) => P[v * 3 + 1] < eye - HEM - 0.03 || abs(P[v * 3]) > 0.2)) continue;
-      const q = V.map(at), polar = q.some((p) => p[1] > LOW + HIGH * 0.8); if (max(...q.map((p) => p[0])) - min(...q.map((p) => p[0])) > PI) for (const p of q) if (p[0] < 0) p[0] += TAU;
-      const col = (a) => ((a + PI) / TAU) * ROUND, i0 = polar ? 0 : Math.floor(min(...q.map((p) => col(p[0])))) - 1, i1 = polar ? ROUND - 1 : Math.ceil(max(...q.map((p) => col(p[0])))) + 1, j0 = max(0, Math.floor(min(...q.map((p) => p[1]))) - 1 - (polar ? 3 : 0)), j1 = polar ? LOW + HIGH : min(LOW + HIGH, Math.ceil(max(...q.map((p) => p[1]))) + 1);
-      const A = V.map((v) => [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]]), e1 = A[1].map((x, c) => x - A[0][c]), e2 = A[2].map((x, c) => x - A[0][c]);
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const n = j * W + ((i % ROUND) + ROUND) % ROUND, d = way[n], o = from[n], h = cross(d, e2), det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]; if (abs(det) < 1e-14) continue;
-        const s = [o[0] - A[0][0], o[1] - A[0][1], o[2] - A[0][2]], u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det; if (u < -1e-4 || u > 1.0001) continue; const r = cross(s, e1), v = (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / det; if (v < -1e-4 || u + v > 1.0001) continue;
-        const l = (e2[0] * r[0] + e2[1] * r[1] + e2[2] * r[2]) / det; if (l > far[n]) { far[n] = l; hit[n] = t; share.set([1 - u - v, u, v], n * 3); }
+    const { who, share } = yield* once(`mask on ${digest(P)}`, ['mask.js', 'shoes.js'], function* () {
+      // Each triangle of the skin is tried only against the lines that pass near it.
+      const hit = new Int32Array(N).fill(-1), far = new Float32Array(N), share = new Float32Array(N * 3), at = (v) => { const y = P[v * 3 + 1], x = P[v * 3]; if (y < eye) { const z = P[v * 3 + 2] - axis(y), a = Math.atan2(x, z); return [a, LOW * (1 - (eye - y) / hem(a))]; } const z = P[v * 3 + 2] - axis(eye); return [Math.atan2(x, z), LOW + (Math.atan2(y - eye, hypot(x, z)) / (PI / 2)) * HIGH]; };
+      for (let t = 0; t < I.length; t += 3) {
+        if (t % 900 === 0) yield;
+        const V = [I[t], I[t + 1], I[t + 2]]; if (V.some((v) => P[v * 3 + 1] < eye - HEM - 0.03 || abs(P[v * 3]) > 0.2)) continue;
+        const q = V.map(at), polar = q.some((p) => p[1] > LOW + HIGH * 0.8); if (max(...q.map((p) => p[0])) - min(...q.map((p) => p[0])) > PI) for (const p of q) if (p[0] < 0) p[0] += TAU;
+        const col = (a) => ((a + PI) / TAU) * ROUND, i0 = polar ? 0 : Math.floor(min(...q.map((p) => col(p[0])))) - 1, i1 = polar ? ROUND - 1 : Math.ceil(max(...q.map((p) => col(p[0])))) + 1, j0 = max(0, Math.floor(min(...q.map((p) => p[1]))) - 1 - (polar ? 3 : 0)), j1 = polar ? LOW + HIGH : min(LOW + HIGH, Math.ceil(max(...q.map((p) => p[1]))) + 1);
+        const A = V.map((v) => [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]]), e1 = A[1].map((x, c) => x - A[0][c]), e2 = A[2].map((x, c) => x - A[0][c]);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const n = j * W + ((i % ROUND) + ROUND) % ROUND, d = way[n], o = from[n], h = cross(d, e2), det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]; if (abs(det) < 1e-14) continue;
+          const s = [o[0] - A[0][0], o[1] - A[0][1], o[2] - A[0][2]], u = (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]) / det; if (u < -1e-4 || u > 1.0001) continue; const r = cross(s, e1), v = (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / det; if (v < -1e-4 || u + v > 1.0001) continue;
+          const l = (e2[0] * r[0] + e2[1] * r[1] + e2[2] * r[2]) / det; if (l > far[n]) { far[n] = l; hit[n] = t; share.set([1 - u - v, u, v], n * 3); }
+        }
       }
-    }
-    for (let n = 0; n < N; n++) { if (n % W === ROUND) { hit[n] = hit[n - ROUND]; share.copyWithin(n * 3, (n - ROUND) * 3, (n - ROUND) * 3 + 3); } else if (hit[n] < 0) { const near = n % W ? n - 1 : n + W; hit[n] = hit[near]; share.copyWithin(n * 3, near * 3, near * 3 + 3); } }
-    this.who = new Int32Array(N * 3); for (let n = 0; n < N * 3; n++) this.who[n] = I[hit[(n / 3) | 0] + (n % 3)]; this.share = share;
+      for (let n = 0; n < N; n++) { if (n % W === ROUND) { hit[n] = hit[n - ROUND]; share.copyWithin(n * 3, (n - ROUND) * 3, (n - ROUND) * 3 + 3); } else if (hit[n] < 0) { const near = n % W ? n - 1 : n + W; hit[n] = hit[near]; share.copyWithin(n * 3, near * 3, near * 3 + 3); } }
+      const who = new Int32Array(N * 3); for (let n = 0; n < N * 3; n++) who[n] = I[hit[(n / 3) | 0] + (n % 3)];
+      return { who, share };
+    });
+    this.who = who; this.share = share; art ||= picture(yield* once('mask design', ['mask.js', 'shoes.js'], design));
     this.first = this.skin(P); this.way = way;
-    this.hung = this.drape();
+    this.hung = this.drape(); yield;
     const idx = []; for (let j = 0; j < LOW + HIGH; j++) for (let i = 0; i < ROUND; i++) { const a = j * W + i, b = a + 1, c = a + W, d = c + 1; idx.push(a, b, c, b, d, c); } this.net = Uint32Array.from(idx);
-    this.edges(); this.group = new THREE.Group(); this.figure.group.add(this.group);
+    this.edges(); yield;
     const shades = new Float32Array(N).fill(1); for (let n = 0; n < N; n++) { const a = (n % W / ROUND) * TAU - PI, y = lay[n * 4 + 1]; shades[n] = 1 - 0.42 * step(-0.106, -0.128, y) * step(1.5, 0.5, abs(a)); }
     this.parts = [this.part(N, lay, shades, this.net, knit(true)), this.part(this.trim.n, this.trim.lay, null, this.trim.idx, knit(false)), this.part(this.thread.n, this.thread.lay, null, this.thread.idx, material({ grain: 0.00003, rub: 0, roughness: 0.8, specularIntensity: 0.3 }))];
   }
@@ -230,13 +238,8 @@ export class Mask {
   }
 
   /** The colour is the cloth's. The design and the thread are white, or black on a pale cloth. */
-  wear(color) {
-    const { figure } = this, was = this.on; this.on = Boolean(color);
-    if (this.on && !this.parts) this.build();
-    if (this.group) this.group.visible = this.on;
-    if (this.on) { const [a, b, c] = this.parts.map((p) => p.mesh.material); dye(a, color, 0.2); dye(b, color, 0.2); const k = a.color, pale = 0.21 * k.r + 0.72 * k.g + 0.07 * k.b > 0.42; a.userData.ink.value.set(pale ? '#0c0c0e' : '#e9e9e6'); a.userData.full.value = pale ? 1.7 : 1; c.color.set(pale ? '#1d1d20' : '#efeeea'); }
-    if (this.on && !was) this.fit();
-    figure.stage.invalidate();
+  paint(color) {
+    const [a, b, c] = this.parts.map((p) => p.mesh.material); dye(a, color, 0.2); dye(b, color, 0.2); const k = a.color, pale = 0.21 * k.r + 0.72 * k.g + 0.07 * k.b > 0.42; a.userData.ink.value.set(pale ? '#0c0c0e' : '#e9e9e6'); a.userData.full.value = pale ? 1.7 : 1; c.color.set(pale ? '#1d1d20' : '#efeeea');
   }
   pieces() { return this.on ? this.parts.map((p) => p.mesh) : []; }
 }

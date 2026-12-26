@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from sculpt import refine, shade
+from squeeze import save
 
 OUT = Path(__file__).resolve().parent.parent / "assets" / "body.bin"
 
@@ -55,5 +56,5 @@ def write(bodies, lights, shapes, arm, quads, joints, bones, creases, out=OUT):
     head = json.dumps(header, separators=(",", ":")).encode()
     head += b" " * (-len(head) % 4)
     out.parent.mkdir(exist_ok=True)
-    out.write_bytes(struct.pack("<I", len(head)) + head + blob)
+    save(out, struct.pack("<I", len(head)) + head + blob)
     print(f"{out.name}: {out.stat().st_size / 1e6:.2f} MB, {len(arm)} points, {len(quads)} quads, {len(shapes)} shapes")

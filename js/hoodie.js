@@ -1,7 +1,7 @@
 // What the hoodies have besides their cloth: the hood, the frayed appliqué over the chest, and the slider of the zip.
 // The cloth itself is simulated. These are drawn shapes that ride on it, and the hood goes up and down.
 import * as THREE from 'three';
-import { vertexNormals } from './body.js';
+import { vertexNormals } from './cloth/smooth.js';
 import { dye } from './skin.js';
 import { clothMaterial } from './tailoring.js';
 import { gloom } from './cords.js';
@@ -139,9 +139,9 @@ class Frayed {
     const { spots, local: L, next, last, hair } = this, S = spots.length, pos = this.mesh.geometry.attributes.position, nor = this.mesh.geometry.attributes.normal, p = pos.array, q = nor.array, dark = this.shade.geometry.attributes.position, d = dark.array, B = (this.base ||= new Float32Array(S * 3)), U = (this.up ||= new Float32Array(S * 3)), F = (this.frame ||= new Float32Array(S * 6)), THICK = this.thick;
     for (let s = 0; s < S; s++) { const { v, w } = spots[s]; for (let a = 0; a < 3; a++) { let x = 0, n = 0; for (let k = 0; k < 3; k++) { x += P[v[k] * 3 + a] * w[k]; n += N[v[k] * 3 + a] * w[k]; } B[s * 3 + a] = x; U[s * 3 + a] = n; } }
     for (let s = 0; s < S; s++) {
-      const o = s * 3, a = last[s] * 3, b = next[s] * 3; let tx = B[b] - B[a], ty = B[b + 1] - B[a + 1], tz = B[b + 2] - B[a + 2], l = hypot(tx, ty, tz) || 1; tx /= l; ty /= l; tz /= l;
-      let ux = U[o], uy = U[o + 1], uz = U[o + 2]; l = ux * tx + uy * ty + uz * tz; ux -= tx * l; uy -= ty * l; uz -= tz * l; l = hypot(ux, uy, uz) || 1; ux /= l; uy /= l; uz /= l;
-      const cx = uy * tz - uz * ty, cy = uz * tx - ux * tz, cz = ux * ty - uy * tx; U[o] = ux; U[o + 1] = uy; U[o + 2] = uz; F.set([cx, cy, cz, tx, ty, tz], s * 6);
+      const o = s * 3, a = last[s] * 3, b = next[s] * 3; let tx = B[b] - B[a], ty = B[b + 1] - B[a + 1], tz = B[b + 2] - B[a + 2], l = sqrt(tx * tx + ty * ty + tz * tz) || 1; tx /= l; ty /= l; tz /= l;
+      let ux = U[o], uy = U[o + 1], uz = U[o + 2]; l = ux * tx + uy * ty + uz * tz; ux -= tx * l; uy -= ty * l; uz -= tz * l; l = sqrt(ux * ux + uy * uy + uz * uz) || 1; ux /= l; uy /= l; uz /= l;
+      const cx = uy * tz - uz * ty, cy = uz * tx - ux * tz, cz = ux * ty - uy * tx; U[o] = ux; U[o + 1] = uy; U[o + 2] = uz; const f = s * 6; F[f] = cx; F[f + 1] = cy; F[f + 2] = cz; F[f + 3] = tx; F[f + 4] = ty; F[f + 5] = tz;
       for (let k = 0; k < 5; k++) { const c = (k - 2) * THICK * 1.05, i = s * 15 + k * 3; d[i] = B[o] + cx * c + ux * 0.0006; d[i + 1] = B[o + 1] + cy * c + uy * 0.0006; d[i + 2] = B[o + 2] + cz * c + uz * 0.0006; }
       for (let k = 0; k < SIDES; k++) {
         const m = (s * SIDES + k) * 6, i = (s * SIDES + k) * 3, c = L[m], h = L[m + 1], t = L[m + 2], nc = L[m + 3], nh = L[m + 4], nt = L[m + 5];
@@ -176,7 +176,7 @@ function frayed() {
 
 // --- The hood ------------------------------------------------------------------------------
 
-const A = 40, B = 48, LAYER = 0.0052, ROLL = 4, REST = 0.0125; // arches from the edge to the back of the neck, spaces across each, how thick it is, and points round the rolled edge, and how far off the skin it rests, with room for the ski mask
+const A = 40, B = 48, LAYER = 0.0052, ROLL = 4, SEWN = 5, REST = 0.0125; // arches from the edge to the back of the neck, spaces across each, how thick it is, points round the rolled edge and down the strip that joins it on, and how far off the skin it rests, with room for the ski mask
 /** Two curves joined at their ends: the way from p to q, setting off towards a and arriving from b. */
 const curve = (p, a, b, q, t) => { const u = 1 - t, w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]; return [0, 1, 2].map((k) => p[k] * w[0] + a[k] * w[1] + b[k] * w[2] + q[k] * w[3]); };
 const through = (list, t) => { const f = clamp(t) * (list.length - 1), i = min(f | 0, list.length - 2), g = f - i, P = (k) => list[clamp(k, 0, list.length - 1)], a = P(i - 1), b = P(i), c = P(i + 1), d = P(i + 2); return b.map((_, k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * g + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * g * g + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * g * g * g)); };
@@ -185,7 +185,7 @@ const through = (list, t) => { const f = clamp(t) * (list.length - 1), i = min(f
  *  Both ways it can lie are worked out on the standing body, and it goes from one to the other. Up, it turns with her head, and down, it lies on her back. */
 class Hood {
   constructor(figure, m) {
-    this.figure = figure; this.body = figure.body; this.m = m; this.lift = 0; this.t = null;
+    this.figure = figure; this.body = figure.body; this.m = { marks: m.marks, ...m.net }; this.lift = 0; this.t = null;
     const n = (A + 1) * (B + 1), C = B + 1; this.n = n; this.up = new Float32Array(n * 3); this.down = new Float32Array(n * 3); this.mid = new Float32Array(n * 3); this.far = new Float32Array(n); this.now = new Float32Array(n * 3); this.nor = new Float32Array(n * 3);
     const idx = []; for (let i = 0; i < A; i++) for (let j = 0; j < B; j++) { const a = i * C + j, b = a + 1, c = a + C, d = c + 1; idx.push(a, b, c, b, d, c); }
     this.net = Uint32Array.from(idx);
@@ -193,8 +193,8 @@ class Hood {
     const all = [], out = n * 2; for (let i = 0; i < idx.length; i += 3) { all.push(idx[i], idx[i + 1], idx[i + 2]); all.push(n + idx[i], n + idx[i + 2], n + idx[i + 1]); }
     for (let r = 0; r < ROLL - 1; r++) for (let j = 0; j < B; j++) { const a = out + r * C + j, b = a + 1, c = a + C, d = c + 1; all.push(a, c, b, b, c, d); }
     // And a strip from its foot down under the neckline of the cloth, or skin shows between the two.
-    const sewn = (this.sewn = out + ROLL * C); for (const s of [0, 1]) for (let i = 0; i < A; i++) for (let r = 0; r < 2; r++) { const a = sewn + (s * (A + 1) + i) * 3 + r, b = a + 1, c = a + 3, d = c + 1; all.push(a, b, c, b, d, c, a, c, b, b, c, d); }
-    const N = (this.N = sewn + 6 * (A + 1)), g = new THREE.BufferGeometry(); for (const [k, s] of [['position', 3], ['normal', 3], ['aRest', 3], ['aLay', 4], ['aInfo', 4], ['aTuck', 1]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(N * s), s)); g.setIndex(all);
+    const sewn = (this.sewn = out + ROLL * C); for (const s of [0, 1]) for (let i = 0; i < A; i++) for (let r = 0; r < SEWN - 1; r++) { const a = sewn + (s * (A + 1) + i) * SEWN + r, b = a + 1, c = a + SEWN, d = c + 1; all.push(a, b, c, b, d, c, a, c, b, b, c, d); }
+    const N = (this.N = sewn + 2 * SEWN * (A + 1)), g = new THREE.BufferGeometry(); for (const [k, s] of [['position', 3], ['normal', 3], ['aRest', 3], ['aLay', 4], ['aInfo', 4], ['aTuck', 1]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(N * s), s)); g.setIndex(all);
     for (const k of ['position', 'normal']) g.attributes[k].setUsage(THREE.DynamicDrawUsage);
     this.mesh = new THREE.Mesh(g, clothMaterial({ id: 'hood', marks: m.marks })); this.mesh.material.side = THREE.FrontSide; this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.mesh.userData.slot = m.id;
     this.ring();
@@ -231,7 +231,7 @@ class Hood {
     // The size of the head, and the line of the neck and back behind.
     const neck = J.neck[1]; let wide = 0, front = -9, back = 9, top = 0; for (let v = 0; v < body.count; v++) { const o = v * 3, y = P[o + 1]; if (y > top) top = y; if (y > neck + 0.10) { wide = max(wide, P[o]); back = min(back, P[o + 2]); } if (y > body.top - 0.10) front = max(front, P[o + 2]); }
     const behind = (y) => { let z = 9; for (let v = 0; v < body.count; v++) { const o = v * 3; if (abs(P[o + 1] - y) < 0.012 && abs(P[o]) < 0.03 && P[o + 2] < z) z = P[o + 2]; } return z; };
-    const nape = this.at[A][0], throat = this.at[0][1], ny = nape[1], bz = [0, 0.05, 0.10, 0.15, 0.20].map((d) => behind(ny - d)), spine = (y) => { const f = clamp((ny - y) / 0.05, 0, 3.999), i = f | 0; return mix(bz[i], bz[i + 1], f - i); };
+    const nape = this.at[A][0], ny = nape[1], bz = [0, 0.05, 0.10, 0.15, 0.20].map((d) => behind(ny - d)), spine = (y) => { const f = clamp((ny - y) / 0.05, 0, 3.999), i = f | 0; return mix(bz[i], bz[i + 1], f - i); };
     const chin = neck + 0.055, W = wide;
     // Up: over the forehead, the crown, and down the back of the head to the nape.
     const overTop = [[0, top - 0.012, front + 0.034], [0, top + 0.018, front - 0.035], [0, top + 0.021, mix(front, back, 0.62)], [0, top - 0.024, back - 0.018], [0, top - 0.105, back - 0.024], [0, chin + 0.035, back - 0.020], [0, mix(ny, chin, 0.35), mix(nape[2], back, 0.4) - 0.018], nape];
@@ -327,7 +327,7 @@ class Hood {
     for (let i = 1; i <= A; i++) for (let j = 0; j <= B; j++) { const v = i * C + j; edge[v] = edge[v - C] + len(v, v - C); }
     for (let i = 0; i <= A; i++) foot[i * C + M] = (foot[i * C + M - 1] + foot[i * C + M + 1]) / 2;
     this.far = foot; const set = (o, v, side) => { lay.set([across[v], edge[v], side, foot[v]], o * 4); for (let k = 0; k < 3; k++) rest[o * 3 + k] = P[v * 3 + k]; };
-    for (let v = 0; v < n; v++) { set(v, v, 0); set(n + v, v, 1); } for (let r = 0; r < ROLL; r++) for (let j = 0; j <= B; j++) set(n * 2 + r * C + j, j, r / (ROLL - 1)); for (const s of [0, 1]) for (let i = 0; i <= A; i++) for (let r = 0; r < 3; r++) { const o = this.sewn + (s * (A + 1) + i) * 3 + r, v = i * C + s * B; set(o, v, 0); lay.set([across[v], max(edge[v], 0.06), 0, 0.03 + r * 0.007], o * 4); } // clear of its hem and seams
+    for (let v = 0; v < n; v++) { set(v, v, 0); set(n + v, v, 1); } for (let r = 0; r < ROLL; r++) for (let j = 0; j <= B; j++) set(n * 2 + r * C + j, j, r / (ROLL - 1)); for (const s of [0, 1]) for (let i = 0; i <= A; i++) for (let r = 0; r < SEWN; r++) { const o = this.sewn + (s * (A + 1) + i) * SEWN + r, v = i * C + s * B; set(o, v, 0); const l = max(r - 2, 0) * 0.007; lay.set([across[v] + (s ? l : -l), max(edge[v], 0.06), 0, 0.03 + l], o * 4); } // clear of its hem and seams
     g.attributes.aLay.needsUpdate = g.attributes.aRest.needsUpdate = true;
   }
 
@@ -357,7 +357,8 @@ class Hood {
       const a = j * 3, b = (C + j) * 3; p[0] = P[a] - P[b]; p[1] = P[a + 1] - P[b + 1]; p[2] = P[a + 2] - P[b + 2]; const l = hypot(...p) || 1;
       for (let r = 0; r < ROLL; r++) { const q = (r / (ROLL - 1)) * PI, o = (n * 2 + r * C + j) * 3; for (let k = 0; k < 3; k++) { const f = N[a + k] * cos(q) + (p[k] / l) * sin(q); x[o + k] = P[a + k] + f * LAYER * 0.5; y[o + k] = f; } }
     }
-    const Y = X || this.stood; for (const q of [0, 1]) for (let i = 0; i <= A; i++) { const o = (this.sewn + (q * (A + 1) + i) * 3) * 3, v = (i * C + q * B) * 3, [e, way, up] = this.beside(Y, this.feet[i][q]); for (let k = 0; k < 3; k++) { x[o + k] = P[v + k] + up[k] * 0.0035; x[o + 3 + k] = e[k] + way[k] * 0.006 + up[k] * 0.0006; x[o + 6 + k] = e[k] + way[k] * 0.015 - up[k] * 0.0015; for (let r = 0; r < 3; r++) y[o + r * 3 + k] = up[k]; } }
+    // The strip that joins it on goes from both its faces, whichever way it has folded, over the edge of the cloth and in under it.
+    const Y = X || this.stood; for (const q of [0, 1]) for (let i = 0; i <= A; i++) { const o = (this.sewn + (q * (A + 1) + i) * SEWN) * 3, v = (i * C + q * B) * 3, [e, way, up] = this.beside(Y, this.feet[i][q]); for (let k = 0; k < 3; k++) { const h = N[v + k] * LAYER * 0.5; x[o + k] = P[v + k] - h; x[o + 3 + k] = P[v + k] + h; x[o + 6 + k] = P[v + k] + up[k] * 0.0035; x[o + 9 + k] = e[k] + way[k] * 0.006 + up[k] * 0.0006; x[o + 12 + k] = e[k] + way[k] * 0.015 - up[k] * 0.0015; for (let r = 0; r < SEWN; r++) y[o + r * 3 + k] = up[k]; } }
     pos.needsUpdate = nor.needsUpdate = true;
   }
   drop() { const f = this.figure.followers, i = f.indexOf(this); if (i >= 0) f.splice(i, 1); }
@@ -386,7 +387,7 @@ class Slider {
 
 /** All of that for one hoodie, just cut. `x` is where the cloth's own points are, and `P` and `N` those of the finer cloth that is drawn. */
 export class Fittings {
-  constructor(figure, m, g, skin) { this.frayed = new Frayed(g, skin, m.marks); this.slider = new Slider(g, skin, m.marks); this.hood = new Hood(figure, m); this.hood.fit(); this.meshes = [this.frayed.shade, this.frayed.mesh, this.slider.mesh, this.hood.mesh]; }
+  constructor(figure, m, g) { this.frayed = new Frayed(g, m.skin, m.marks); this.slider = new Slider(g, m.skin, m.marks); this.hood = new Hood(figure, m); this.hood.fit(); this.meshes = [this.frayed.shade, this.frayed.mesh, this.slider.mesh, this.hood.mesh]; }
   fit(P, N, x) { this.frayed.fit(P, N); this.slider.fit(P, N); this.hood.x = x; this.hood.bend(); }
   paint({ color, up }, instant) { this.frayed.paint(color); dye(this.hood.mesh.material, color); this.hood.set(up, instant); }
   tick() { this.hood.tick(); }

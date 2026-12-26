@@ -93,10 +93,9 @@ export class Ink {
 
   /** How far each side of the ink is from the edge of the square, at the least. */
   spare() { let m = N; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (this.d[j * N + i] < 0) m = min(m, i, j, N - 1 - i, N - 1 - j); return m; }
-  /** Ink it, `size` across. `rough` is how uneven the edge is; `line`, for a broken outline, how thick that is. */
+  /** Ink it, as a picture `size` across. `rough` is how uneven the edge is; `line`, for a broken outline, how thick that is. */
   draw(size, { line = 0, rough = 1.1 } = {}) {
-    const c = document.createElement('canvas'); c.width = c.height = size;
-    const g = c.getContext('2d'), img = g.createImageData(size, size), out = img.data, { d, r } = this, s = N / size, sharp = 1 / s;
+    const img = new ImageData(size, size), out = img.data, { d, r } = this, s = N / size, sharp = 1 / s;
     for (let j = 0, o = 3; j < size; j++) for (let i = 0; i < size; i++, o += 4) {
       const x = clamp((i + 0.5) * s - 0.5, 0, N - 1.01), y = clamp((j + 0.5) * s - 0.5, 0, N - 1.01), X = x | 0, Y = y | 0, f = x - X, q = y - Y, k = Y * N + X;
       let v = (d[k] * (1 - f) + d[k + 1] * f) * (1 - q) + (d[k + N] * (1 - f) + d[k + N + 1] * f) * q; if (v > 4) continue;
@@ -110,6 +109,6 @@ export class Ink {
       }
       out[o] = a * 255;
     }
-    g.putImageData(img, 0, 0); return c;
+    return img;
   }
 }

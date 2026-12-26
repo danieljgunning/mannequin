@@ -93,9 +93,10 @@ function vamp(kit) {
   kit.skin(rows, { flip: false });
 }
 
-function make() {
+function* make() {
   const hide = new Kit(), strap = new Kit(), rubber = new Kit(), steel = new Kit();
   sole(rubber, OUTLINE, { rows: [[-0.020, 0.0050, 0.5], [-0.004, 0.0052, 0.55], [0.0005, 0.0052, 0.8], [0.0030, 0.0042, 1], [0.0042, 0.0020, 1], [0.0040, -0.0008, 1], [0.0026, -0.0026, 0.8], [0.0004, -0.0036, 0.45], [0.0004, -0.0052, 0.45], [0.0022, -0.0064, 0.8], [0.0034, -0.0086, 1], [0.0036, -0.0150, 1], [0.0037, -0.0225, 1], [0.0037, -0.0245, 1], [0.0034, -0.0320, 0.95], [0.0024, -DEEP + 0.0016, 0.9], [0.0004, -DEEP, 0.7], [-0.0110, -DEEP, 0.4], [-0.0135, -DEEP + 0.0020, 0.35], [-0.0150, -DEEP + 0.0100, 0.3], [-0.0300, -DEEP + 0.0105, 0.3]], lugs: 25, cut: [13, 18], top: -0.0245, deep: -0.0075, arch: [-0.030, -0.018, 0.038, 0.054, 0.0070], spring }); vamp(hide);
+  yield;
   // The gaiter. Its first end lies outside, its last goes on underneath, flat and tucked in.
   const beneath = (a) => step(LAP + TAU - 0.06, LAP + TAU + 0.05, a);
   const by = (a) => abs(turnTo(a - RING.at)) * 0.055, dark = (a, y) => {
@@ -103,16 +104,19 @@ function make() {
     return belt * down * hoop;
   };
   sheet(hide, { a0: LAP, a1: LAP + TAU + 0.45, low: hem, high: brim, out: gaiter, off: (u) => lifted(u * (TAU + 0.45)) - 0.0048 * beneath(LAP + u * (TAU + 0.45)), bare: beneath, plain: 120, tall: 22, light: (a, y, u, inside) => (inside ? 0.38 : dark(a, y) * (u > 0.9 ? mix(1, 0.45, exp(-max(0, (LAP + TAU) - a) / 0.09)) : 1)) });
+  yield;
   // The collar, standing open at the front of the outside.
   const open = 0.10;
   sheet(hide, { a0: SLIT + open, a1: SLIT + TAU - open, low: () => 0.148, high: crown, out: (a, y, u) => collar(a, y), plain: 90, tall: 14, radius: 0.063, light: (a, y, u, inside) => (inside ? mix(0.22, 0.85, exp(-(crown(a) - y) / 0.030)) : mix(0.35, 1, step(-0.002, 0.016, y - brim(a)))) });
 
+  yield;
   // The strap goes through the ring from the front and from behind, and a third drops from it round the sole.
   const R = RING.r, near = (a, y) => gaiter(a, y), round_ = (d) => d / near(RING.at, BELT);
   const ringed = (d, base) => { const t = abs(d - R) / (RING.tube + 0.0030); return base + (t < 1 ? (RING.off + RING.tube - base) * sqrt(1 - t * t) : 0); }; // up and over the bar of the ring
   const wideStrap = 0.0205, w = 0.0024, belt = [], first = RING.at + round_(R - 0.006), whole = TAU - 2 * round_(R - 0.006);
   for (let i = 0; i <= 190; i++) { const a = first + (whole * i) / 190; const d = min(i / 190, 1 - i / 190) * whole * near(a, BELT) + R - 0.006; belt.push(on(a, BELT, min(0.0012 + 0.0040 * exp(-(((d - R) / 0.014) ** 2)), 0.004) + 0.0028 * step(0.34, 0.0, abs(turnTo(a - LAP - 0.12))) + 0.0015, 0.12)); }
   strap.strip(belt, wideStrap, w);
+  yield;
   // Each end is folded back over the ring and riveted.
   const fold = (way, reach) => { const path = []; for (let i = 0; i <= 44; i++) { const d = mix(R - 0.0115, R + reach, i / 44), up = ringed(d, d < R ? 0.0006 : 0.0064); path.push(way(d, up)); } return path; };
   const fore = (d, up) => on(RING.at - round_(d), BELT, up), aft = (d, up) => on(RING.at + round_(d), BELT, up), dropped = (d, up) => on(RING.at, BELT - d, up);
@@ -122,12 +126,14 @@ function make() {
     const rough = [...pts.map((q) => q.p), ...tail.map(([x, y]) => [x, y, z])], c = new THREE.CatmullRomCurve3(rough.map((q) => new THREE.Vector3(...q)), false, 'centripetal').getSpacedPoints(120).map((v) => [v.x, v.y, v.z]);
     strap.strip(c.map((p, i) => { const T = unit(sub(c[min(120, i + 1)], c[max(0, i - 1)])); return { p, n: unit(cross([0, 0, -1], T).map((v) => -v)) }; }), wideStrap - 0.0005, 0.0028); }
 
+  yield;
   // The ring itself, a stiff circle that only half follows the curve of the boot.
   const C = on(RING.at, BELT, RING.off), acrossTo = unit(cross([0, 1, 0], C.n)), flat = (a, b, off) => add(add(add(C.p, acrossTo, a), [0, 1, 0], b), C.n, off - RING.off), bent = (a, b, off) => on(RING.at + round_(a), BELT + b, off);
   const circle = (x, y, r, off, how, n = 72) => Array.from({ length: n }, (_, i) => { const t = (i / n) * TAU, a = x + cos(t) * r, b = y + sin(t) * r, p = flat(a, b, off), q = bent(a, b, off); return { p: p.map((v, k) => mix(v, q.p[k], how)), n: C.n.map((v, k) => mix(v, q.n[k], how)) }; });
   steel.hoop(circle(0, 0, R, RING.off, 0.35), RING.tube, { sides: 20 });
   for (const [way, d] of [[fore, R + 0.0165], [aft, R + 0.0135]]) { const q = way(d, 0.0064 + 0.0030), s = unit(cross(q.n, [0, 1, 0])), t = cross(q.n, s); steel.hoop(Array.from({ length: 26 }, (_, i) => { const a = (i / 26) * TAU; return { p: add(add(q.p, s, cos(a) * 0.0027), t, sin(a) * 0.0027), n: q.n }; }), 0.0011, { sides: 10 }); }
 
+  yield;
   // The mark behind the ring: a triangle on its point, raised in the leather, and a small dark ring with three knobs on it.
   const tri = [[-0.0465, 0.0240], [0.0465, 0.0240], [0, -0.0470]];
   for (let i = 0; i < 3; i++) { const p = tri[i], q = tri[(i + 1) % 3]; hide.strip(Array.from({ length: 30 }, (_, k) => { const t = k / 29; return bent(-mix(p[0], q[0], t), mix(p[1], q[1], t), 0.0002); }), 0.0056, 0.0032, { ends: 0.5 }); }
@@ -146,5 +152,5 @@ const MADE = {
 };
 
 export class Boots extends Pair {
-  constructor(figure) { super(figure, { make, made: MADE, deep: DEEP, inside: (y) => collar(PI / 2, y) - 0.003 }); }
+  constructor(figure) { super(figure, { name: 'boots', make, made: MADE, deep: DEEP, inside: (y) => collar(PI / 2, y) - 0.003 }); }
 }

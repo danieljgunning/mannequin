@@ -1,7 +1,6 @@
 // Clothes on the page side: what can be worn, how fabric looks, and the link to
 // the background thread that cuts and moves the cloth.
 import * as THREE from 'three';
-import { vertexNormals } from './body.js';
 import { dye, tuckedDepth } from './skin.js';
 import { BAND, clothMaterial } from './tailoring.js';
 import { Surface, Trim, along, gloom } from './cords.js';
@@ -35,78 +34,8 @@ export const CATALOG = {
 };
 const CLOTH = Object.keys(CATALOG).filter((k) => CATALOG[k].cloth);
 
-/** One round of Loop subdivision: smooth folds from a coarse simulation. */
-class Smoother {
-  constructor(index, n) {
-    const edges = new Map(), F = index.length / 3, tri = new Uint32Array(index.length);
-    for (let i = 0; i < index.length; i++) {
-      const t = i - (i % 3), a = index[i], b = index[t + ((i + 1) % 3)], c = index[t + ((i + 2) % 3)], key = a < b ? a * n + b : b * n + a;
-      let e = edges.get(key);
-      if (!e) edges.set(key, (e = [a, b, c, -1, edges.size])); else e[3] = c;
-      tri[i] = n + e[4];
-    }
-    const list = [...edges.values()], rim = new Map(), sum = new Uint16Array(n);
-    for (const [a, b, , d] of list) { sum[a]++; sum[b]++; if (d < 0) for (const [p, q] of [[a, b], [b, a]]) rim.set(p, [...(rim.get(p) || []), q]); }
-    this.n = n; this.E = list.length; this.flat = this.count = n + list.length;
-    this.e = new Int32Array(this.E * 4); list.forEach((e, i) => this.e.set(e.slice(0, 4), i * 4));
-    this.val = sum; this.rim = Int32Array.from([...rim].filter(([, q]) => q.length === 2).flatMap(([p, q]) => [p, ...q]));
-    this.beta = Float32Array.from(sum, (k, i) => (rim.has(i) ? 0 : k > 3 ? 3 / (8 * k) : 3 / 16));
-    this.index = new Uint32Array(F * 12);
-    for (let f = 0, o = 0; f < index.length; f += 3) for (const v of [index[f], tri[f], tri[f + 2], index[f + 1], tri[f + 1], tri[f], index[f + 2], tri[f + 2], tri[f + 1], tri[f], tri[f + 1], tri[f + 2]]) this.index[o++] = v;
-    // A narrow lip turned under every open edge, so cloth has a thickness.
-    const lip = new Map(), under = (v) => { if (!lip.has(v)) lip.set(v, this.flat + lip.size); return lip.get(v); }, turned = [], next = [];
-    for (const [a, b, , d, k] of list) if (d < 0) for (const [p, q] of [[a, n + k], [n + k, b]]) { const P = under(p), Q = under(q); turned.push(q, p, P, q, P, Q); next[p] = q; }
-    this.lip = Int32Array.from(lip.keys()); this.along = Int32Array.from(this.lip, (v) => next[v] ?? v);
-    this.count += lip.size;
-    const whole = new Uint32Array(this.index.length + turned.length); whole.set(this.index); whole.set(turned, this.index.length);
-    this.skin = this.index; this.index = whole;
-  }
-  run(p, out, size = 3) {
-    const { n, E, e, beta, val, rim } = this;
-    for (let i = 0; i < n; i++) for (let a = 0; a < size; a++) out[i * size + a] = p[i * size + a] * (1 - val[i] * beta[i]);
-    for (let i = 0; i < E; i++) {
-      const a = e[i * 4], b = e[i * 4 + 1], c = e[i * 4 + 2], d = e[i * 4 + 3], o = (n + i) * size;
-      for (let k = 0; k < size; k++) {
-        const A = p[a * size + k], B = p[b * size + k];
-        out[a * size + k] += B * beta[a]; out[b * size + k] += A * beta[b];
-        out[o + k] = d < 0 ? (A + B) / 2 : 0.375 * (A + B) + 0.125 * (p[c * size + k] + p[d * size + k]);
-      }
-    }
-    for (let i = 0; i < rim.length; i += 3) for (let k = 0; k < size; k++) out[rim[i] * size + k] = 0.75 * p[rim[i] * size + k] + 0.125 * (p[rim[i + 1] * size + k] + p[rim[i + 2] * size + k]);
-    for (let i = 0; i < this.lip.length; i++) for (let k = 0; k < size; k++) out[(this.flat + i) * size + k] = out[this.lip[i] * size + k];
-    return out;
-  }
-  /** Even out sharp points where folds meet, which thick cloth doesn't have. Each round draws every point in towards those
-   *  round it, then lets it out again by a little more: that takes away what is only a point or two across and leaves broad folds
-   *  as deep as they were. Along an open edge a point goes by its neighbours on that edge, so a hem comes out as one smooth line. */
-  ease(p, times) {
-    const { n, E, e } = this, { pull, from, to } = (this.net ||= (() => {
-      const open = new Uint8Array(n), sum = new Uint8Array(n), from = [], to = [];
-      for (let i = 0; i < E; i++) if (e[i * 4 + 3] < 0) { open[e[i * 4]]++; open[e[i * 4 + 1]]++; }
-      for (let i = 0; i < E; i++) for (const [a, b] of [[e[i * 4], e[i * 4 + 1]], [e[i * 4 + 1], e[i * 4]]]) if (!open[a] || (open[a] === 2 && e[i * 4 + 3] < 0)) { from.push(b * 3); to.push(a * 3); sum[a]++; }
-      return { pull: Float32Array.from(sum, (k) => (k ? 1 / k : 0)), from: Int32Array.from(from), to: Int32Array.from(to) };
-    })()), q = Float32Array.from(p), s = (this.sums ||= new Float32Array(n * 3));
-    for (let t = 0; t < times * 2; t++) {
-      const by = t % 2 ? -0.53 : 0.5; s.fill(0);
-      for (let i = 0; i < to.length; i++) { const a = to[i], b = from[i]; s[a] += q[b]; s[a + 1] += q[b + 1]; s[a + 2] += q[b + 2]; }
-      for (let i = 0, o = 0; i < n; i++, o += 3) { const w = pull[i]; if (w) { q[o] += by * (s[o] * w - q[o]); q[o + 1] += by * (s[o + 1] * w - q[o + 1]); q[o + 2] += by * (s[o + 2] * w - q[o + 2]); } }
-    }
-    return q;
-  }
-  /** Turn the lips under by the thickness of the cloth and light them as a rolled edge. */
-  turn(p, nor, thick) {
-    for (let i = 0; i < this.lip.length; i++) {
-      const v = this.lip[i] * 3, w = this.along[i] * 3, o = (this.flat + i) * 3, nx = nor[v], ny = nor[v + 1], nz = nor[v + 2];
-      const tx = p[w] - p[v], ty = p[w + 1] - p[v + 1], tz = p[w + 2] - p[v + 2];
-      let x = ty * nz - tz * ny, y = tz * nx - tx * nz, z = tx * ny - ty * nx; const l = Math.hypot(x, y, z) || 1;
-      p[o] = p[v] - nx * thick; p[o + 1] = p[v + 1] - ny * thick; p[o + 2] = p[v + 2] - nz * thick;
-      nor[o] = x / l; nor[o + 1] = y / l; nor[o + 2] = z / l;
-    }
-  }
-}
-
 /** The cord that draws the waistband in: out through two eyelets, tied in a bow, with its ends hanging. */
-function drawcord({ marks }, g, skin) {
+function drawcord({ marks, skin }, g) {
   const cloth = new Surface(g.getAttribute('aRest').array, skin), y = marks.rise - BAND * 0.54, seek = (x, up) => cloth.meets([x, y + up, 0.6], [0, 0, -1]), wide = 0.0021, deep = 0.0017, runs = [];
   for (const s of [1, -1]) {
     const lay = (pts, n) => along(pts.map(([x, up, l]) => [x * s, up, l]), n, seek);
@@ -120,16 +49,19 @@ function drawcord({ marks }, g, skin) {
   t.mesh.castShadow = true; return t;
 }
 
+/** The thread that cuts the cloth and moves it. */
+export const clothWorker = () => new Worker(new URL('./cloth/worker.js', import.meta.url), { type: 'module' });
+
 export class Wardrobe {
-  constructor(stage, figure) {
+  constructor(stage, figure, worker) {
     const { body } = figure;
-    this.stage = stage; this.body = body; this.figure = figure; this.worn = {}; this.ask = {}; this.cutting = {};
+    this.stage = stage; this.body = body; this.figure = figure; this.worn = {}; this.ask = {}; this.cutting = {}; this.warmed = new Set(); this.leaving = []; // what has been taken off but is still seen, until what takes its place is there
     this.group = new THREE.Group(); figure.group.add(this.group);
-    this.worker = new Worker(new URL('./cloth/worker.js', import.meta.url), { type: 'module' });
+    this.worker = worker;
     this.worker.onmessage = (e) => this[e.data.type](e.data);
     this.worker.onerror = (e) => { console.error('Cloth worker:', e.message, e.filename, e.lineno); this.onfail?.(); };
     this.send({ type: 'init', index: body.index, arm: body.arm });
-    this.busy = false; this.still = true; this.settle = 0; this.lag = 0; this.ms = 0;
+    this.busy = false; this.still = true; this.lag = 0; this.done = [];
   }
   send(m, t) { this.worker.postMessage(m, t); }
 
@@ -142,21 +74,28 @@ export class Wardrobe {
   }
   /** How far out from the skin of her feet and ankles that stands at each point. The cloth knows only the body, so it is given one with bigger feet. */
   pad() {
-    const { posed: P, normals: N, index: I, count } = this.body, out = new Float32Array(count), EVERY = 21;
+    const { posed: P, normals: N, index: I, count } = this.body, out = new Float32Array(count), some = (S) => 3 * Math.max(7, Math.round(S.length / 18000)); // a few thousand spots on each part are plenty
+    if (!this.shod?.length) { for (let v = 0; v < count; v++) out[v] = 0.0035 * Math.min(1, Math.max(0, (0.065 - P[v * 3 + 1]) / 0.03)); return out; } // bare toes are smaller than the spaces between the cloth's points, and would come through
     // Which skin each spot on a shoe is nearest to stays much the same as her shape changes, so that is only looked for once.
     this.lies ||= (() => {
-      const C = 0.03, cells = new Map(), key = (x, y, z) => (Math.floor(x / C) + 50) * 1e4 + (Math.floor(y / C) + 50) * 100 + Math.floor(z / C) + 50, low = (v) => P[v * 3 + 1] < 0.36, tris = [];
-      for (let v = 0; v < count; v++) if (low(v)) { const k = key(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); if (cells.has(k)) cells.get(k).push(v); else cells.set(k, [v]); }
+      // The skin sorted into boxes of 3 cm: the last point in each, and before each point another one in the same box.
+      const C = 0.03, W = 40, last = new Int32Array(W ** 3).fill(-1), before = new Int32Array(count), box = (x, k) => Math.min(W - 2, Math.max(1, Math.floor(x / C) + (k === 1 ? 4 : 20))), low = (v) => P[v * 3 + 1] < 0.36, tris = [];
+      for (let v = 0; v < count; v++) if (low(v)) { const k = (box(P[v * 3], 0) * W + box(P[v * 3 + 1], 1)) * W + box(P[v * 3 + 2], 2); before[v] = last[k]; last[k] = v; }
       for (let i = 0; i < I.length; i += 3) if (low(I[i])) tris.push(I[i], I[i + 1], I[i + 2]);
-      const to = this.shod.map((s) => s.outside().map((S) => Int32Array.from({ length: Math.ceil(S.length / EVERY) }, (_, n) => {
-        const x = S[n * EVERY], y = S[n * EVERY + 1], z = S[n * EVERY + 2]; let best = 0.0025, at = -1;
-        for (let a = -C; a <= C; a += C) for (let b = -C; b <= C; b += C) for (let c = -C; c <= C; c += C) for (const v of cells.get(key(x + a, y + b, z + c)) || []) { const d = (P[v * 3] - x) ** 2 + (P[v * 3 + 1] - y) ** 2 + (P[v * 3 + 2] - z) ** 2; if (d < best) { best = d; at = v; } }
+      // Its own box first, then the ones round it, leaving out any that are further off than what has been found.
+      const near = [0, -1, 1], find = (x, y, z) => {
+        const k = (box(x, 0) * W + box(y, 1)) * W + box(z, 2), fx = x / C - Math.floor(x / C), fy = y / C - Math.floor(y / C), fz = z / C - Math.floor(z / C); let best = 0.0025, at = -1;
+        for (const a of near) { const da = a ? (a < 0 ? fx : 1 - fx) * C : 0; for (const b of near) { const db = b ? (b < 0 ? fy : 1 - fy) * C : 0; for (const c of near) {
+          const dc = c ? (c < 0 ? fz : 1 - fz) * C : 0; if (da * da + db * db + dc * dc >= best) continue;
+          for (let v = last[k + (a * W + b) * W + c]; v >= 0; v = before[v]) { const dx = P[v * 3] - x, dy = P[v * 3 + 1] - y, dz = P[v * 3 + 2] - z, d = dx * dx + dy * dy + dz * dz; if (d < best) { best = d; at = v; } }
+        } } }
         return at;
-      })));
+      };
+      const to = this.shod.map((s) => s.outside().map((S) => { const by = some(S); return Int32Array.from({ length: Math.ceil(S.length / by) }, (_, n) => find(S[n * by], S[n * by + 1], S[n * by + 2])); }));
       return { to, tris };
     })();
     const { to, tris } = this.lies;
-    this.shod.forEach((s, i) => s.outside().forEach((S, j) => to[i][j].forEach((v, n) => { if (v >= 0) out[v] = Math.max(out[v], (S[n * EVERY] - P[v * 3]) * N[v * 3] + (S[n * EVERY + 1] - P[v * 3 + 1]) * N[v * 3 + 1] + (S[n * EVERY + 2] - P[v * 3 + 2]) * N[v * 3 + 2]); })));
+    this.shod.forEach((s, i) => s.outside().forEach((S, j) => { const by = some(S); to[i][j].forEach((v, n) => { const o = n * by, q = v * 3; if (v >= 0) out[v] = Math.max(out[v], (S[o] - P[q]) * N[q] + (S[o + 1] - P[q + 1]) * N[q + 1] + (S[o + 2] - P[q + 2]) * N[q + 2]); }); }));
     // Evened out, never to less than there is, or a gap between two points would let the shoe through.
     for (let t = 0; t < 3; t++) { const sum = new Float32Array(count), n = new Uint8Array(count); for (let i = 0; i < tris.length; i += 3) for (let k = 0; k < 3; k++) { const a = tris[i + k], b = tris[i + ((k + 1) % 3)]; sum[a] += out[b]; n[a]++; } for (let v = 0; v < count; v++) if (n[v]) out[v] = Math.max(out[v], sum[v] / n[v]); }
     for (const s of this.shod) s.spare?.(P, N, out);
@@ -166,7 +105,7 @@ export class Wardrobe {
     this.stale = false;
     this.figure.tick(); // so that what is shown is the body as it is now
     const { positions, posed, shown, shownNormals, joints, top, angle } = this.body, a = positions.slice(), b = shown.slice(), c = shownNormals.slice(), bent = this.figure.poser.on;
-    let solid = null; if (this.low && this.shod?.length) { const d = (this.pads ||= this.pad()); solid = shown.slice(); for (let v = 0; v < d.length; v++) if (d[v]) for (let k = 0; k < 3; k++) solid[v * 3 + k] += shownNormals[v * 3 + k] * d[v]; }
+    let solid = null; if (this.low) { const d = (this.pads ||= this.pad()); solid = shown.slice(); for (let v = 0; v < d.length; v++) if (d[v]) for (let k = 0; k < 3; k++) solid[v * 3 + k] += shownNormals[v * 3 + k] * d[v]; }
     const gate = solid && this.gate();
     this.send({ type: 'body', gate, positions: a, posed: b, normals: c, joints, top, angle, bent, stood: bent ? posed.slice() : null, solid, floor: solid ? -this.deep() : 0 }, [a.buffer, b.buffer, c.buffer]);
     this.still = false;
@@ -183,9 +122,9 @@ export class Wardrobe {
     if (!clothes) return;
     this.wanted = clothes; const low = CLOTH.some((k) => clothes[k] && CATALOG[k].feet); if (low !== Boolean(this.low)) { this.low = low; this.stale = true; }
     if (this.stale) this.sendBody();
+    for (const slot of CLOTH) if (!clothes[slot]) this.drop(slot);
     for (const slot of CLOTH) {
-      const it = clothes[slot], def = CATALOG[slot];
-      if (!it) { this.drop(slot); continue; }
+      const it = clothes[slot], def = CATALOG[slot]; if (!it) continue;
       const key = JSON.stringify([it.length, it.fit, def.feet && this.shoes]);
       const fresh = this.ask[slot]?.key !== key;
       if (fresh) this.ask[slot] = { key };
@@ -193,8 +132,13 @@ export class Wardrobe {
       if (fresh) this.order(slot);
       if (this.worn[slot]) this.paint(slot);
     }
+    const { cord } = this.worn.shorts || {}; if (cord) cord.mesh.visible = cord.shadow.visible = !this.ask.hoodie; // or its ends come through
+    if (!this.coming() || this.leaving.some((w) => CLOTH.every((k) => !clothes[k] || CATALOG[k].his !== CATALOG[w.mesh.userData.slot].his))) this.clear(); // hers don't stay on him
     this.stage.invalidate();
   }
+  /** Whether something asked for isn't there yet. */
+  coming() { return CLOTH.some((k) => this.ask[k] && !this.worn[k]); }
+  clear() { for (const w of this.leaving.splice(0)) this.bin(w); if (this.tucked) { this.figure.setTuck(this.tucked); this.tucked = null; } this.stage.invalidate(); }
 
   /** How high her foot is, with what is on it, at every centimetre from 10 behind the middle of her to 25 in front. */
   tops() {
@@ -207,8 +151,8 @@ export class Wardrobe {
   order(slot) {
     if (this.cutting[slot]) return;
     const { key, item: it } = this.ask[slot], def = CATALOG[slot]; this.cutting[slot] = true;
-    this.send({ type: 'dress', id: slot, key, kind: slot, opts: { length: it.length, fit: it.fit, lift: def.feet ? this.deep() : 0, ...(def.feet && this.gate()?.cut), tops: def.feet && this.tops() }, layer: def.layer, fabric: def.fabric });
-    this.still = false; this.settle = Math.max(this.settle, 1);
+    this.send({ type: 'dress', id: slot, key, kind: slot, opts: { length: it.length, fit: it.fit, lift: def.feet ? this.deep() : 0, ...(def.feet && this.gate()?.cut), tops: def.feet && this.tops() }, layer: def.layer, fabric: def.fabric, ease: def.ease, thick: def.thick });
+    this.still = false;
   }
 
   drop(slot) {
@@ -216,55 +160,54 @@ export class Wardrobe {
     delete this.ask[slot];
     const w = this.worn[slot];
     if (!w) return;
-    this.bin(w); delete this.worn[slot];
+    this.leaving.push(w); delete this.worn[slot];
     this.onworn?.();
   }
 
-  bin({ mesh, cord, more }) {
-    this.group.remove(mesh); more?.bin();
-    for (const q of [mesh, cord?.mesh, cord?.shadow].filter(Boolean)) { q.geometry.dispose(); q.material.dispose(); }
+  /** Take it off and clear it away. If another cut of it is taking its place that waits until the new one has been drawn, or the
+   *  graphics card would throw out what it has made up for the cloth and start again. */
+  bin({ mesh, cord, more }, cut) {
+    const clear = () => { more?.bin(); for (const q of [mesh, cord?.mesh, cord?.shadow].filter(Boolean)) { q.geometry.dispose(); q.material.dispose(); q.customDepthMaterial?.dispose(); } };
+    this.group.remove(mesh); if (cut) this.stage.prepare(this.group).then(clear); else clear();
   }
 
   cut(m) {
     delete this.cutting[m.id];
     if (!this.ask[m.id]) return; // changed their mind already
     if (this.ask[m.id].key !== m.key) this.order(m.id); // worn meanwhile, so that it follows the slider
-    const old = this.worn[m.id], sm = new Smoother(m.index, m.rest.length / 3), g = new THREE.BufferGeometry(), N = sm.count;
-    const info = new Float32Array(m.edge.length * 4); m.edge.forEach((v, i) => info.set([m.round ? m.round[i * 2] : v, m.round ? m.round[i * 2 + 1] : 0, m.head[i], m.tail[i]], i * 4));
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('aRest', new THREE.BufferAttribute(sm.run(m.rest, new Float32Array(N * 3)), 3));
-    g.setAttribute('aLay', new THREE.BufferAttribute(sm.run(m.lay, new Float32Array(N * 4), 4), 4));
-    g.setAttribute('aInfo', new THREE.BufferAttribute(sm.run(info, new Float32Array(N * 4), 4), 4));
-    g.setAttribute('aTuck', new THREE.BufferAttribute(new Float32Array(N), 1));
-    g.setIndex(new THREE.BufferAttribute(sm.index, 1));
+    const old = this.worn[m.id], g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(m.p, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('aRest', new THREE.BufferAttribute(m.aRest, 3)); g.setAttribute('aLay', new THREE.BufferAttribute(m.aLay, 4)); g.setAttribute('aInfo', new THREE.BufferAttribute(m.aInfo, 4));
+    g.setAttribute('aTuck', new THREE.BufferAttribute(new Float32Array(m.p.length / 3), 1)); g.setIndex(new THREE.BufferAttribute(m.index, 1));
     const mesh = new THREE.Mesh(g, clothMaterial(m));
     mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.userData.slot = m.id;
     mesh.customDepthMaterial = tuckedDepth(); mesh.customDepthMaterial.side = THREE.DoubleSide;
-    if (old) this.bin(old);
+    if (old) this.bin(old, true);
     this.group.add(mesh);
-    this.worn[m.id] = { mesh, smoother: sm, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g, sm.skin) : null, more: CATALOG[m.id].hood ? new Fittings(this.figure, m, g, sm.skin) : CATALOG[m.id].torn ? new Shreds(m, g, sm.skin) : null };
+    this.worn[m.id] = { mesh, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g) : null, more: CATALOG[m.id].hood ? new Fittings(this.figure, m, g) : CATALOG[m.id].torn ? new Shreds(m, g) : null };
     const { cord } = this.worn[m.id]; if (cord) mesh.add(cord.shadow, cord.mesh); const { more } = this.worn[m.id]; if (more) mesh.add(...more.meshes);
-    this.move(m.id, m.x); this.paint(m.id);
+    if (cord) cord.mesh.visible = cord.shadow.visible = !this.ask.hoodie;
+    this.move(m); this.paint(m.id);
+    if (this.leaving.length && !this.coming()) this.stage.prepare(this.group).then(() => { if (!this.coming()) this.clear(); });
     this.still = false;
-    this.onworn?.();
+    this.onworn?.(); this.oncut?.();
   }
 
   tuck({ skin, cloth }) {
-    this.figure.setTuck(skin);
+    if (this.leaving.length) this.tucked = skin; else this.figure.setTuck(skin);
     for (const id in cloth) {
       const w = this.worn[id];
-      if (!w || w.smoother.n !== cloth[id].length) continue;
-      const a = w.mesh.geometry.getAttribute('aTuck'); w.smoother.run(cloth[id], a.array, 1); a.needsUpdate = true;
+      const a = w?.mesh.geometry.getAttribute('aTuck'); if (a?.array.length !== cloth[id].length) continue;
+      a.array.set(cloth[id]); a.needsUpdate = true;
     }
   }
 
-  move(slot, x) {
-    const w = this.worn[slot], p = w.mesh.geometry.getAttribute('position'), n = w.mesh.geometry.getAttribute('normal');
-    w.x = x;
-    const { ease } = CATALOG[slot]; w.smoother.run(ease ? w.smoother.ease(x, ease) : x, p.array); vertexNormals(p.array, w.smoother.skin, n.array); w.smoother.turn(p.array, n.array, CATALOG[slot].thick);
-    p.needsUpdate = n.needsUpdate = true; w.mesh.geometry.boundingSphere = null;
-    w.cord?.fit(p.array, n.array); w.more?.fit(p.array, n.array, x);
+  /** Show it as the worker has worked it out. What was shown before goes back there to be filled again. */
+  move({ id, x, p, normals }) {
+    const { mesh, cord, more } = this.worn[id], { position, normal } = mesh.geometry.attributes;
+    if (position.array !== p) { this.done.push(position.array, normal.array); position.array = p; normal.array = normals; }
+    position.needsUpdate = normal.needsUpdate = true; mesh.geometry.boundingSphere = null;
+    cord?.fit(p, normals); more?.fit(p, normals, x);
   }
 
   paint(slot) {
@@ -273,11 +216,11 @@ export class Wardrobe {
     this.stage.invalidate();
   }
 
-  frame({ cloth, still, ms, ran, settling }) {
-    this.busy = false; this.still = still; this.ms = ran ? ms / ran : this.ms;
-    for (const c of cloth) if (this.worn[c.id]?.key === c.key) this.move(c.id, c.x);
+  frame({ cloth, still, settling }) {
+    this.busy = false; this.still = still;
+    for (const c of cloth) if (this.worn[c.id]?.key === c.key) this.move(c);
     if (cloth.length) this.stage.invalidate();
-    if (settling) this.onsettled?.();
+    if (settling) this.onsettled();
   }
 
   /** Called every animation frame. */
@@ -294,10 +237,24 @@ export class Wardrobe {
     if (!steps) return;
     this.lag -= steps / 60;
     this.busy = true;
-    this.send({ type: 'tick', steps, spin, turn, heading: this.stage.turntable.rotation.y, settling: false });
+    this.send({ type: 'tick', steps, spin, turn, heading: this.stage.turntable.rotation.y, settling: false, done: this.done }, this.done.map((a) => a.buffer)); this.done = [];
   }
-  /** Skip ahead, for opening a saved look with its clothes already hanging. */
-  advance(steps) { this.busy = true; this.send({ type: 'tick', steps, spin: 0, turn: 0, settling: true }); return new Promise((r) => { this.onsettled = () => { this.onsettled = null; r(); }; }); }
+  /** Once all that is asked for has been cut and has hung for a moment, for opening a look with its clothes already on. */
+  async dressed() {
+    while (this.coming()) await new Promise((r) => { this.oncut = r; });
+    if (Object.keys(this.worn).length) await new Promise((r) => { this.onsettled = r; this.busy = true; this.send({ type: 'tick', steps: 90, spin: 0, turn: 0, settling: true }); });
+  }
+
+  /** Have the graphics card get everything on the rail ready, one after another and out of sight, so that it can be put on at once. What is
+   *  made for this is kept, or the card would throw it out again each time something is taken off. */
+  async warm(his) {
+    if (!this.stage.renderer.extensions.has('KHR_parallel_shader_compile')) return; // it would hold up the page
+    for (const id of [...CLOTH.filter((k) => CATALOG[k].his === his), 'hood']) {
+      if (this.warmed.has(id)) continue; this.warmed.add(id);
+      const g = new THREE.BufferGeometry(); for (const k of ['position', 'normal']) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(9), 3));
+      const m = new THREE.Mesh(g, clothMaterial({ id })); if (id === 'hood') m.material.side = THREE.FrontSide; m.receiveShadow = true; await this.stage.prepare(m);
+    }
+  }
 
   air(gust, angle) { this.send({ type: 'air', gust, angle }); this.still = false; }
   grab(slot, at) { this.send({ type: 'grab', id: slot, at }); this.still = false; }

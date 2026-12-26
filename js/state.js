@@ -2,6 +2,7 @@
 import { BODY_DEFAULT } from './body.js';
 import { CATALOG } from './clothes.js';
 import { POSES } from './pose.js';
+import { MOODS } from './stage.js';
 
 const KEY = 'mannequin.look.v2';
 
@@ -13,14 +14,15 @@ export function garment(kind) {
 /** Which set of clothes a look was saved with. Looks from before set 2 start with the clothes there are now. */
 const RAIL = 3;
 const everything = () => Object.fromEntries(Object.keys(CATALOG).filter((k) => CATALOG[k].first).map((k) => [k, garment(k)]));
-const share = (v, rest) => (v >= 0 && v <= 1 ? v : rest);
+const share = (v, rest) => (v >= 0 && v <= 1 ? v : rest), within = (v, lo, hi, rest) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : rest);
+const word = (v, most) => (typeof v === 'string' ? v.slice(0, most) : ''), dye = (v, rest) => (/^#[0-9a-f]{6}$/i.test(v) ? v : rest);
 function keep(saved, rail) {
   const clothes = {};
   for (const kind in CATALOG) {
     const g = saved?.[kind], fresh = garment(kind);
     if (!g) continue;
     if (kind === 'bikini' && rail < 3 && g.color === '#141414') g.color = fresh.color; // it used to start out black, and now in emerald
-    clothes[kind] = { ...fresh, color: /^#[0-9a-f]{6}$/i.test(g.color) ? g.color : fresh.color };
+    clothes[kind] = { ...fresh, color: dye(g.color, fresh.color) };
     for (const k of ['length', 'fit']) if (k in fresh) clothes[kind][k] = share(g[k], fresh[k]);
     if ('up' in fresh) clothes[kind].up = g.up === true;
   }
@@ -85,15 +87,20 @@ function carry(t, { wide, still, spots }) {
   const at = all > 1e-9 ? p.map((v, k) => v + go[k] / all) : p;
   return { ...t, at: [at[0] * side, at[1], at[2]] };
 }
-/** A tattoo from an older look, taken through every body since. */
+const SOURCES = {
+  flash: ({ id }) => /^[\w-]{1,40}$/.test(id) && !(id in {}) && { type: 'flash', id },
+  text: ({ text, font }) => typeof text === 'string' && { type: 'text', text: text.slice(0, 80), font: word(font, 20) },
+  image: ({ data, stencil }) => typeof data === 'string' && data.startsWith('data:image/') && { type: 'image', data, stencil: stencil === true },
+};
+/** A saved tattoo, taken through every body since, or nothing if it doesn't make sense. */
 function bring(t, rest) {
-  if (!Array.isArray(t?.at)) return t;
-  for (let to = (rest || 1) + 1; to <= REST; to++) t = carry(t, MOVED[to]);
-  return t;
+  const s = t?.source, source = Object.hasOwn(SOURCES, s?.type) && SOURCES[s.type](s); if (!source || !Array.isArray(t.at) || t.at.length !== 3 || !t.at.every(Number.isFinite)) return [];
+  for (let to = (rest >= 1 ? Math.floor(rest) : 1) + 1; to <= REST; to++) t = carry(t, MOVED[to]);
+  return [{ id: word(t.id, 40) || `t${Math.random().toString(36).slice(2)}`, ...(t.set && { set: word(t.set, 40) }), name: word(t.name, 40) || 'Tattoo', source, at: t.at, size: within(t.size, 1, 80, 12), rot: within(t.rot, -20, 20, 0), ink: dye(t.ink, '#0b0b0b'), opacity: within(t.opacity, 0.15, 1, 0.9), flip: t.flip === true }];
 }
 
 /** Form used to slide between the two bodies. A look saved part way becomes whichever it was dressed as. */
-const whole = (body) => ({ ...body, form: body.form > 0.5 ? 1 : 0 });
+const shape = (saved) => Object.fromEntries(Object.entries(BODY_DEFAULT).map(([k, rest]) => [k, k === 'form' ? Number(saved?.form > 0.5) : k === 'height' ? within(saved?.height, 145, 205, rest) : within(saved?.[k], -1, 1, rest)]));
 
 export const defaultLook = () => ({
   rest: REST, // which resting body the tattoos were placed on
@@ -106,20 +113,18 @@ export const defaultLook = () => ({
   wind: 0,
 });
 
-export function loadLook() {
-  const base = defaultLook();
-  try {
-    const saved = JSON.parse(localStorage.getItem(KEY));
-    if (!saved) return base;
-    const { swim, ...rest } = saved, clothes = saved.rail >= 2 ? keep(saved.clothes, saved.rail) : base.clothes; // `swim` is from an older kind of look
-    const tattoos = Array.isArray(saved.tattoos) ? saved.tattoos : [];
-    return { ...base, ...rest, rest: REST, rail: RAIL, body: whole({ ...base.body, ...saved.body }), pose: Object.hasOwn(POSES, saved.pose) ? saved.pose : base.pose, clothes, tattoos: tattoos.map((t) => bring(t, saved.rest)) };
-  } catch { return base; }
+/** A look as it was saved, perhaps long ago or by someone else, made good for the page as it is now. Whatever doesn't make sense is left as it starts out. */
+export function readLook(saved) {
+  const base = defaultLook(); if (!saved || typeof saved !== 'object') return base;
+  return { rest: REST, body: shape(saved.body), pose: Object.hasOwn(POSES, saved.pose) ? saved.pose : base.pose, rail: RAIL, clothes: saved.rail >= 2 ? keep(saved.clothes, saved.rail) : base.clothes,
+    tattoos: Array.isArray(saved.tattoos) ? saved.tattoos.flatMap((t) => bring(t, saved.rest)) : [], mood: Object.hasOwn(MOODS, saved.mood) ? saved.mood : base.mood, wind: share(saved.wind, 0) };
 }
+export function loadLook() { try { return readLook(JSON.parse(localStorage.getItem(KEY))); } catch { return defaultLook(); } }
 
-let timer = 0;
+let timer = 0, store = null;
 /** Calls onFail if the browser refuses (private mode, storage full). */
 export function saveLook(look, onFail) {
-  clearTimeout(timer);
-  timer = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(look)); } catch (e) { onFail?.(e); } }, 400);
+  clearTimeout(timer); store = () => { clearTimeout(timer); store = null; try { localStorage.setItem(KEY, JSON.stringify(look)); } catch (e) { onFail?.(e); } };
+  timer = setTimeout(() => store?.(), 400);
 }
+for (const e of ['pagehide', 'visibilitychange']) addEventListener(e, () => store?.(), true); // or a last change would be lost on leaving

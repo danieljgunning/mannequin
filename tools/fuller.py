@@ -14,6 +14,9 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from squeeze import load, save  # noqa: E402
+
 OUT = 0.010  # how far the fullest place comes out, in metres on a figure 172 cm tall
 AT = (0.080, 0.900)  # where that is: across and up
 UP, DOWN, IN, SIDE = 0.135, 0.105, 0.150, 0.090  # how far it reaches. It is gone before the fold beneath, so that stays put
@@ -33,7 +36,7 @@ def fuller(P):
 
 
 def patch(src, dst):
-    raw = Path(src).read_bytes()
+    raw = load(src)
     n = struct.unpack("<I", raw[:4])[0]
     h, blob = json.loads(raw[4:4 + n]), bytearray(raw[4 + n:])
     if h.get("fuller"):
@@ -58,7 +61,7 @@ def patch(src, dst):
     h["fuller"] = True
     head = json.dumps(h, separators=(",", ":")).encode()
     head += b" " * (-len(head) % 4)
-    Path(dst).write_bytes(struct.pack("<I", len(head)) + head + blob)
+    save(dst, struct.pack("<I", len(head)) + head + blob)
     print(f"out by up to {np.abs(new - her).max() * 1000:.1f} mm, {int((np.abs(new - her).max(1) > 5e-5).sum())} points moved")
 
 

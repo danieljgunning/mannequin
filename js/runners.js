@@ -3,17 +3,15 @@
 // Everything seen from the side was traced from one photo, so shapes are given as they lie there: 1000 across, downwards from 690.
 // js/shoes.js puts them on her feet.
 import * as THREE from 'three';
-import { Kit, Pair, outline, widths, material, sin, cos, abs, min, max, hypot, sqrt, exp, PI, sign, clamp, mix, step, add, sub, cross, unit } from './shoes.js';
+import { Heights, Kit, Outlines, Pair, picture, outline, widths, material, sin, cos, abs, min, max, hypot, sqrt, exp, PI, sign, clamp, mix, step, along, add, sub, cross, unit } from './shoes.js';
 
 const DEEP = 0.0300, SIZE = 0.000272; // how thick the sole is under her foot, and what one step across the photo is in metres
 const Z = (px) => (px - 17) * SIZE - 0.060, Y = (py) => (1168 - py) * SIZE - DEEP, PX = (z) => (z + 0.060) / SIZE + 17, PY = (y) => 1168 - (y + DEEP) / SIZE;
 const spot = (z, y) => [PX(z) / 1000, (PY(y) - 690) / 500]; // where that is in the drawing below
-/** A value that changes smoothly along the shoe, from its size at a few places. */
-const along = (list, soft = 0.0025) => { const at = (z) => { let i = 0; while (i < list.length - 2 && z > list[i + 1][0]) i++; const [a, p] = list[i], [b, q] = list[i + 1]; return mix(p, q, clamp((z - a) / (b - a))); }; return (z) => { let sum = 0; for (let k = -4; k <= 4; k++) sum += at(z + k * soft); return sum / 9; }; };
 const traced = (list, soft) => along(list.map(([x, y]) => [Z(x), Y(y)]), soft);
 
 const OUTLINE = outline([[0.000, -0.0520], [0.024, -0.0455], [0.0345, -0.024], [0.0365, 0.008], [0.039, 0.040], [0.045, 0.072], [0.0505, 0.104], [0.0520, 0.136], [0.0465, 0.166], [0.028, 0.190], [-0.004, 0.2005], [-0.032, 0.189], [-0.0485, 0.158], [-0.0510, 0.120], [-0.046, 0.078], [-0.0405, 0.040], [-0.040, 0.004], [-0.0360, -0.024], [-0.024, -0.0455]]);
-const WIDE = widths(OUTLINE), middle = (z) => { const [a, b] = WIDE(clamp(z, WIDE.heel + 0.002, WIDE.toe - 0.012)); return (a + b) / 2; };
+const WIDE = widths(OUTLINE), { middle } = WIDE;
 // The top of her foot lies nearer the inside than the middle of the sole, so the tongue and the laces do too.
 const LEAN = along([[0.080, -0.0100], [0.100, -0.0085], [0.122, -0.0040], [0.148, 0]]), spine = (z) => middle(z) + LEAN(z);
 
@@ -36,8 +34,9 @@ function wall(s, v) {
 }
 // The tongue, up the middle from where the sides meet, then clear of the shoe.
 const TONGUE = new THREE.CatmullRomCurve3([[0.151, 0.0350], [0.1394, 0.0405], [0.1258, 0.0490], [0.1122, 0.0575], [0.0986, 0.0645], [0.0877, 0.0700], [0.0714, 0.0790], [0.0578, 0.0885], [0.0465, 0.0985]].map(([z, y]) => new THREE.Vector3(0, y, z)));
+const BROAD = along([[0, 0.009], [0.25, 0.0165], [0.5, 0.0215], [0.75, 0.0245], [1, 0.0235]], 0.01); // half its width
 function tongue(t, x) {
-  const p = TONGUE.getPoint(t), q = TONGUE.getTangent(t), end = clamp((1 - t) / 0.075), half = along([[0, 0.009], [0.25, 0.0165], [0.5, 0.0215], [0.75, 0.0245], [1, 0.0235]], 0.01)(t) * (0.58 + 0.42 * sqrt(1 - (1 - end) ** 2.4)), drop = 0.0155 * abs(x) ** 2.1;
+  const p = TONGUE.getPoint(t), q = TONGUE.getTangent(t), end = clamp((1 - t) / 0.075), half = BROAD(t) * (0.58 + 0.42 * sqrt(1 - (1 - end) ** 2.4)), drop = 0.0155 * abs(x) ** 2.1;
   return [spine(p.z) + x * half, p.y - drop * abs(q.z), p.z - drop * abs(q.y) * 0.8]; // it curls round in the direction it faces away from
 }
 
@@ -74,48 +73,45 @@ const HOLES = [[90, 915], [103, 935], [121, 953], [357, 974], [376, 988], [401, 
 
 /** How far inside each of those every place is, in metres, and how far along the edge of an overlay, for its stitches. */
 let art = null;
-function drawing() {
-  if (art) return art;
-  const W = 640, H = 320, FAR = 16, size = W * H, soften = (P, open) => { for (let k = 0; k < 2; k++) { const Q = []; P.forEach((a, i) => { const b = P[(i + 1) % P.length]; if (open && i === P.length - 1) return; Q.push([mix(a[0], b[0], 0.25), mix(a[1], b[1], 0.25)], [mix(a[0], b[0], 0.75), mix(a[1], b[1], 0.75)]); }); P = open ? [P[0], ...Q, P.at(-1)] : Q; } return P; };
-  const lay = (shapes, out, k, open, run) => { for (let i = 0; i < size; i++) out[i * 4 + k] = -FAR;
+const WIDTH = 640, HEIGHT = 320;
+function* drawing() {
+  const W = WIDTH, H = HEIGHT, FAR = 16, size = W * H, soften = (P, open) => { for (let k = 0; k < 2; k++) { const Q = []; P.forEach((a, i) => { const b = P[(i + 1) % P.length]; if (open && i === P.length - 1) return; Q.push([mix(a[0], b[0], 0.25), mix(a[1], b[1], 0.25)], [mix(a[0], b[0], 0.75), mix(a[1], b[1], 0.75)]); }); P = open ? [P[0], ...Q, P.at(-1)] : Q; } return P; };
+  const lay = function* (shapes, out, k, open, run) { for (let i = 0; i < size; i++) out[i * 4 + k] = -FAR;
     for (const shape of shapes) {
-      const P = soften(shape, open), n = P.length, xs = P.map((p) => p[0]), ys = P.map((p) => p[1]), i0 = max(0, Math.floor(((min(...xs) - FAR) / 1000) * W)), i1 = min(W - 1, Math.ceil(((max(...xs) + FAR) / 1000) * W)), j0 = max(0, Math.floor(((min(...ys) - FAR - 690) / 500) * H)), j1 = min(H - 1, Math.ceil(((max(...ys) + FAR - 690) / 500) * H));
-      const long = [0]; for (let q = 0; q < n; q++) { const a = P[q], b = P[(q + 1) % n]; long.push(long[q] + hypot(b[0] - a[0], b[1] - a[1])); }
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const x = ((i + 0.5) / W) * 1000, y = ((j + 0.5) / H) * 500 + 690; let best = 1e9, inside = false, at = 0;
-        for (let q = 0; q < n - (open ? 1 : 0); q++) {
-          const a = P[q], b = P[(q + 1) % n], ex = b[0] - a[0], ey = b[1] - a[1], t = clamp(((x - a[0]) * ex + (y - a[1]) * ey) / (ex * ex + ey * ey || 1)), dx = x - a[0] - ex * t, dy = y - a[1] - ey * t, d = dx * dx + dy * dy;
-          if (d < best) { best = d; at = mix(long[q], long[q + 1], t); } if (!open && a[1] > y !== b[1] > y && x < a[0] + ((y - a[1]) / ey) * ex) inside = !inside;
-        }
-        const d = clamp(inside ? sqrt(best) : -sqrt(best), -FAR, FAR), o = (j * W + i) * 4; if (d > out[o + k]) { out[o + k] = d; if (run !== undefined) out[o + run] = at; }
-      }
+      const P = soften(shape, open), line = new Outlines([P], open), xs = P.map((p) => p[0]), ys = P.map((p) => p[1]), i0 = max(0, Math.floor(((min(...xs) - FAR) / 1000) * W)), i1 = min(W - 1, Math.ceil(((max(...xs) + FAR) / 1000) * W)), j0 = max(0, Math.floor(((min(...ys) - FAR - 690) / 500) * H)), j1 = min(H - 1, Math.ceil(((max(...ys) + FAR - 690) / 500) * H));
+      const row = (j) => { for (let i = i0; i <= i1; i++) {
+        const d = clamp(line.at(((i + 0.5) / W) * 1000, ((j + 0.5) / H) * 500 + 690), -FAR, FAR), o = (j * W + i) * 4; if (d > out[o + k]) { out[o + k] = d; if (run !== undefined) out[o + run] = line.run; }
+      } };
+      for (let j = j0; j <= j1; j++, yield) row(j);
     } };
   const A = new Float32Array(size * 4), B = new Float32Array(size * 4);
-  lay(SMOOTH, A, 0, false, 3); lay(SILVER, A, 1); lay(ACCENT, A, 2); lay(SHANK, B, 0); lay(GROOVES, B, 1, true); lay(HOLES.map(([x, y]) => [[x, y], [x + 0.01, y]]), B, 2, true); lay(TOP, B, 3);
-  const pic = (a) => { const t = new THREE.DataTexture(Uint16Array.from(a, (v) => THREE.DataUtils.toHalfFloat(v * SIZE)), W, H, THREE.RGBAFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
-  return (art = [pic(A), pic(B)]);
+  yield* lay(SMOOTH, A, 0, false, 3); yield* lay(SILVER, A, 1); yield* lay(ACCENT, A, 2); yield* lay(SHANK, B, 0); yield* lay(GROOVES, B, 1, true); yield* lay(HOLES.map(([x, y]) => [[x, y], [x + 0.01, y]]), B, 2, true); yield* lay(TOP, B, 3);
+  const half = (a) => { const h = new Uint16Array(a.length); for (let i = 0; i < h.length; i++) h[i] = THREE.DataUtils.toHalfFloat(a[i] * SIZE); return h; };
+  const one = half(A); yield; return [one, half(B)];
 }
 
 
 // --- Making it ------------------------------------------------------------------------------
 
-function make() {
+function* make() {
   const cloth = new Kit(), upper = new Kit(), foam = new Kit(), tread = new Kit(), lace = new Kit(), { long } = OUTLINE, N = 640, M = 40, at = (i) => ((i % N) / N) * long, P = Array.from({ length: N }, (_, i) => OUTLINE.at(at(i)));
   const PLAIN = [0.985, 0.74]; // a place in the drawing where there is nothing but smooth white
+  yield;
   // The sides, all in one piece, turned in along the top edge. `lay` is along, up, and where it is in the drawing.
   const high = Array(N).fill(0), rows = [], fold = (i) => min(at(i), long - at(i)); // measured from the back of the heel both ways, so no seam shows there
   for (let j = 0; j <= M + 2; j++) rows.push(P.map((o, i) => {
     let p = wall(at(i), min(1, j / M)); if (j) { const q = wall(at(i), min(1, j / M) - 1 / M); if (j <= M) high[i] += hypot(...sub(p, q)); }
-    const turn = max(0, j - M); if (turn) p = add(p, [-sign(p[0] - spine(p[2])) * 0.0005 * turn, -0.0012 * turn, 0]);
+    const turn = max(0, j - M); if (turn) p = add(p, [-sign(o.x - middle(o.z)) * 0.0005 * turn * min(1, GAP(o.z) / 0.002), -0.0012 * turn, 0]); // not where the sides meet, or they would cross
     return upper.put(p, [fold(i), high[i], ...spot(p[2], p[1])], mix(0.55, 1, step(0, 0.14, j / M)) * (turn ? 0.6 : 1));
   }));
   upper.skin(rows, { loop: true, flip: true });
+  yield;
   // How high the shoe is above each place, for whatever lies over it.
-  const G = 0.0015, top = new Map(), key = (x, z) => Math.round(x / G) * 1000 + Math.round(z / G), mark = (p) => { const k = key(p[0], p[2]); if (!(top.get(k) >= p[1])) top.set(k, p[1]); };
+  const top = new Heights(), mark = (p) => top.mark(p), over = (x, z, map = top) => map.over(x, z);
   for (let i = 0; i < N; i++) if (P[i].z > 0.03) for (let j = 40; j <= 100; j++) mark(wall(at(i), j / 100));
-  const over = (x, z, map = top) => { let y = 0, sum = 0; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const h = map.get(key(x + a * G, z + b * G)); if (h === undefined) continue; const w = exp(-(a * a + b * b) / 3); y += h * w; sum += w; } return sum ? y / sum : 0; };
-  const shell = new Map(top); // just the two sides, before the tongue
+  const shell = new Heights(top); // just the two sides, before the tongue
 
+  yield;
   // The collar: soft and thick, lined in the colour.
   const rim = []; for (let i = 0; i < N; i++) if (P[i].z < 0.052) rim.push(i); const first = rim.findIndex((v, k) => k && v - rim[k - 1] > 1), order = first < 0 ? rim : [...rim.slice(first), ...rim.slice(0, first)];
   cloth.skin(Array.from({ length: 17 }, (_, j) => order.map((i) => {
@@ -125,6 +121,7 @@ function make() {
     return cloth.put(p, [at(i), j * 0.003, 1, 1], mix(1, 0.32, v) * mix(1, 0.92, inwards));
   })));
 
+  yield;
   // The tongue, padded, smooth outside and lined in the colour.
   const T = 70, C = 28, face = [], lining = [];
   for (let j = 0; j <= T; j++) { const t = j / T, a = [], b = []; for (let i = 0; i <= C; i++) {
@@ -135,9 +132,11 @@ function make() {
   } face.push(a); lining.push(b); }
   upper.skin(face); cloth.skin(lining, { flip: true });
 
+  yield;
   // The sole. Its underside, from the photo: rounded at the heel, hollow under the arch, and turned up at the toe.
   const LOW = traced([[0, 1122], [20, 1138], [60, 1156], [130, 1167], [330, 1167], [350, 1160], [385, 1142], [430, 1120], [460, 1126], [490, 1150], [540, 1166], [700, 1168], [780, 1163], [850, 1145], [900, 1116], [950, 1082], [985, 1048]], 0.0012), OUTER = 0.0042;
   const NOTCH = [185, 342, 552, 632, 718, 796, 868].map(Z), cut = (z) => max(...NOTCH.map((c, i) => step(0.0024, 0.0013, abs(z - c)) * (i % 2 ? 1 : 0.6)));
+  yield;
   // How far it stands out from the upper on its way down, at the heel, the middle and the toe.
   const out = (o, f) => { const heel = step(0.02, -0.045, o.z), toe = step(0.165, 0.198, o.z); return mix(0.0036, 0.0062, f) + heel * (0.0058 * step(0.25, 0.85, f) - 0.0012 * exp(-(((f - 0.24) / 0.12) ** 2))) - 0.0020 * exp(-(((f - 0.34) / 0.16) ** 2)) * (1 - toe) - toe * 0.0020 * f; };
   const F = 26, body = [], under = [];
@@ -146,6 +145,7 @@ function make() {
     return foam.put([o.x + o.nx * O, y, o.z + o.nz * O], [fold(i), y, ...spot(o.z + o.nz * O, y)], a ? [0.4, 0.5, 0.75][j] : mix(1, 0.86, f));
   }));
   foam.skin(body, { loop: true, flip: true });
+  yield;
   // The rubber under it, in blocks, and the underside of the arch.
   const B = [[0, 0, 0.8], [0.0006, -0.0004, 1], [0.0007, -0.0022, 1], [0.0002, -0.0036, 0.9], [-0.0014, -0.0042, 0.7], [-0.0130, -0.0042, 0.45], [-0.0145, -0.0010, 0.3], [-0.0240, -0.0008, 0.3]];
   for (const [O, dy, light] of B) under.push(P.map((o, i) => { const c = cut(o.z) * step(0, -0.001, dy), Q = out(o, 1) + mix(O, min(O, -0.0045), c), y = LOW(o.z) + OUTER + mix(dy, max(dy, -0.0004), c); return tread.put([o.x + o.nx * Q, y, o.z + o.nz * Q], [at(i), y, 1, 1], mix(light, 0.35, c)); }));
@@ -154,6 +154,7 @@ function make() {
     const mate = (i) => { let best = 0, d = 9; for (let k = 0; k < half; k += 1) { if (sign(P[k].x - middle(P[k].z)) === sign(P[i].x - middle(P[i].z))) continue; const e = abs(P[k].z - P[i].z); if (e < d) { d = e; best = k; } } return best; };
     const right = []; for (let i = 0; i < N; i++) if (P[i].x > middle(P[i].z)) right.push(i); right.sort((a, b) => P[a].z - P[b].z);
     const get = (k) => tread.pos.slice(k * 3, k * 3 + 3); tread.skin(right.filter((_, k) => k % 3 === 0).map((i) => { const a = get(row[i]), b = get(row[mate(i)]); return Array.from({ length: across + 1 }, (_, q) => { const p = a.map((v, k) => mix(v, b[k], q / across)); return tread.put(p, [p[0], p[2], 1, 1], 0.32); }); })); }
+  yield;
   // It is carried up over the toe as a guard.
   const FROM = 0.183, tip = []; for (let i = 0; i < N; i++) if (P[i].z > FROM) tip.push(i);
   tread.skin(Array.from({ length: 15 }, (_, j) => tip.map((i) => {
@@ -162,12 +163,14 @@ function make() {
     return tread.put(add([p[0], y, p[2]], [o.nx, 0.15, o.nz], mix(-0.0010, 0.0021, lip)), [at(i), y, 1, 1], 1);
   })), { flip: true });
 
+  yield;
   // The laces, from side to side over the tongue, crossing in the middle.
   const cord = (path, wide = 0.0052) => { const c = new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p)), false, 'centripetal'), n = Math.ceil(c.getLength() / 0.0011), pts = c.getSpacedPoints(n).map((v) => v.toArray()); lace.strip(pts.map((p, i) => { const t = unit(sub(pts[min(n, i + 1)], pts[max(0, i - 1)])), up = [0, 0.86, 0.5], s = unit(cross(up, t)); return { p, n: unit(cross(t, s)) }; }), wide, 0.0021, { ends: 0.7, shade: (_, a) => mix(1, 0.72, abs(a) ** 3) }); };
   const eyes = [0.0655, 0.0815, 0.0975, 0.1130, 0.1275], hole = (z, side, more = 0.0050) => [spine(z) + side * (GAP(z) + more), z];
   const lay = (a, b, up) => cord(Array.from({ length: 13 }, (_, i) => { const t = i / 12, x = mix(a[0], b[0], t), z = mix(a[1], b[1], t) + 0.0012 * sin(PI * t); return [x, max(over(x, z), over(mix(spine(z), x, 0.8), z) - 0.002) + (i % 12 ? 0.0004 + up * sin(PI * t) : -0.0010), z]; }));
   for (let i = 0; i + 1 < eyes.length; i++) { lay(hole(eyes[i + 1], -1), hole(eyes[i], 1), 0.0004); lay(hole(eyes[i + 1], 1), hole(eyes[i], -1), 0.0024); }
   lay(hole(eyes.at(-1) + 0.002, -1), hole(eyes.at(-1) + 0.002, 1), 0.0004);
+  yield;
   // Tied in a bow at the top.
   const kz = 0.0640, kx = spine(kz), ky = over(kx, kz) + 0.0024; lay(hole(eyes[0], -1), [kx, kz], 0.0006); lay(hole(eyes[0], 1), [kx, kz], 0.0006);
   for (const s of [-1, 1]) {
@@ -177,11 +180,13 @@ function make() {
   }
   cord([[kx - 0.0052, ky, kz + 0.001], [kx - 0.002, ky + 0.0036, kz + 0.0005], [kx + 0.002, ky + 0.0036, kz + 0.0005], [kx + 0.0052, ky, kz + 0.001]], 0.0068);
 
+  yield;
   // The loop at the back, to pull them on by.
   const loop = new THREE.CatmullRomCurve3([[62, 878], [60, 850], [61, 815], [67, 782], [76, 766], [83, 778], [86, 800], [90, 822]].map(([x, y]) => new THREE.Vector3(0, Y(y), Z(x))), false, 'centripetal').getSpacedPoints(48).map((v) => v.toArray());
   cloth.strip(loop.map((p, i) => { const t = unit(sub(loop[min(48, i + 1)], loop[max(0, i - 1)])); return { p, n: unit(cross([1, 0, 0], t)) }; }), 0.0075, 0.0009);
   upper.across = upper.shade.map((_, i) => upper.pos[i * 3]); // how far each point is from the middle, for the mesh on the toe
-  return { cloth, upper, foam, tread, lace };
+  const also = yield* drawing();
+  return { cloth, upper, foam, tread, lace, also };
 }
 
 
@@ -192,7 +197,7 @@ const HUE = { value: new THREE.Color() }; // the colour chosen, for the parts dr
 const drawn = ({ paint, sheen, over, ...m }) => {
   const mat = material(m), base = mat.onBeforeCompile;
   mat.onBeforeCompile = (s) => {
-    base(s); const [a, b] = drawing(); Object.assign(s.uniforms, { uArt: { value: a }, uMore: { value: b }, uHue: HUE });
+    base(s); const [a, b] = art; Object.assign(s.uniforms, { uArt: { value: a }, uMore: { value: b }, uHue: HUE });
     if (over) { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aAcross; varying float vAcross;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAcross = aAcross;'); s.fragmentShader = s.fragmentShader.replace('float hx = relief(vLay + lx, w), hy = relief(vLay + ly, w);', 'gX = vAcross + dFdx(vAcross); float hx = relief(vLay + lx, w); gX = vAcross + dFdy(vAcross); float hy = relief(vLay + ly, w); gX = vAcross;'); }
     s.fragmentShader = s.fragmentShader.replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${sheen}`).replace('diffuseColor.rgb *= 1. - .62', `${paint}\ndiffuseColor.rgb *= 1. - .62`);
   };
@@ -232,7 +237,7 @@ const MADE = {
 };
 
 export class Runners extends Pair {
-  constructor(figure) { super(figure, { make, made: MADE, deep: DEEP, ball: 0.088 }); }
+  constructor(figure) { super(figure, { name: 'runners', make, use: (pics) => { art = pics.map((d) => picture(d, WIDTH, HEIGHT)); }, made: MADE, deep: DEEP, ball: 0.088 }); }
   /** The colour goes on the lining, the loop and the parts picked out on the side. The rest stays white and silver. */
-  wear(color) { super.wear(color); if (this.on) HUE.value.copy(this.parts[0].mesh.material.color); }
+  paint(color) { super.paint(color); HUE.value.copy(this.parts[0].mesh.material.color); }
 }

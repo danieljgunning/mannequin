@@ -48,8 +48,8 @@ const TRACED = Object.fromEntries(Object.entries(BANDS).map(([leg, parts]) => [l
 const RING = 9, THREAD = 3, STEP = 0.0068, FRINGE = 0.0095; // points round a band, with its fringe, and round a thread, how far apart they are along it, and how long the fringe is
 
 export class Shreds {
-  constructor(m, g, skin) {
-    const rest = g.getAttribute('aRest').array, lay = g.getAttribute('aLay').array, find = this.places(rest, lay, skin), { rise, crotch } = m.marks, runs = []; let seed = 1;
+  constructor({ marks, skin }, g) {
+    const rest = g.getAttribute('aRest').array, lay = g.getAttribute('aLay').array, find = this.places(rest, lay, skin), { rise, crotch } = marks, runs = []; let seed = 1;
     for (const side of [1, 0]) for (const face of [1, -1]) {
       // The photo shows only the front. Behind she has the bands of the other leg, but fewer, and none over the seat.
       const list = TRACED[Boolean(side) === (face > 0) ? 'L' : 'R'], hem = this.hem(side, 0.55 * face) + 0.010, short = (crotch - hem) / 0.68;
@@ -152,11 +152,11 @@ export class Shreds {
       const a = at * 3, b = (at + spots.length - 1) * 3;
       for (let t = 0; t < (thread ? 2 : 7); t++) for (const X of [A, U]) { let x = X[a], y = X[a + 1], z = X[a + 2]; for (let i = a + 3; i < b; i += 3) { const u = X[i], v = X[i + 1], w = X[i + 2]; X[i] = (x + 2 * u + X[i + 3]) / 4; X[i + 1] = (y + 2 * v + X[i + 4]) / 4; X[i + 2] = (z + 2 * w + X[i + 5]) / 4; x = u; y = v; z = w; } }
       for (let i = a; i <= b; i += 3) {
-        const l = 1 / (hypot(U[i], U[i + 1], U[i + 2]) || 1), ux = (U[i] *= l), uy = (U[i + 1] *= l), uz = (U[i + 2] *= l), h = (B[i] - A[i]) * ux + (B[i + 1] - A[i + 1]) * uy + (B[i + 2] - A[i + 2]) * uz; if (h > 0) { A[i] += ux * h; A[i + 1] += uy * h; A[i + 2] += uz * h; }
+        const l = 1 / (sqrt(U[i] ** 2 + U[i + 1] ** 2 + U[i + 2] ** 2) || 1), ux = (U[i] *= l), uy = (U[i + 1] *= l), uz = (U[i + 2] *= l), h = (B[i] - A[i]) * ux + (B[i + 1] - A[i + 1]) * uy + (B[i + 2] - A[i + 2]) * uz; if (h > 0) { A[i] += ux * h; A[i + 1] += uy * h; A[i + 2] += uz * h; }
       }
       for (let i = a; i <= b; i += 3) {
-        const e = max(a, i - 3), f = min(b, i + 3); let tx = A[f] - A[e], ty = A[f + 1] - A[e + 1], tz = A[f + 2] - A[e + 2], l = 1 / (hypot(tx, ty, tz) || 1); tx *= l; ty *= l; tz *= l;
-        let ux = U[i], uy = U[i + 1], uz = U[i + 2]; l = ux * tx + uy * ty + uz * tz; ux -= tx * l; uy -= ty * l; uz -= tz * l; l = 1 / (hypot(ux, uy, uz) || 1); ux *= l; uy *= l; uz *= l;
+        const e = max(a, i - 3), f = min(b, i + 3); let tx = A[f] - A[e], ty = A[f + 1] - A[e + 1], tz = A[f + 2] - A[e + 2], l = 1 / (sqrt(tx * tx + ty * ty + tz * tz) || 1); tx *= l; ty *= l; tz *= l;
+        let ux = U[i], uy = U[i + 1], uz = U[i + 2]; l = ux * tx + uy * ty + uz * tz; ux -= tx * l; uy -= ty * l; uz -= tz * l; l = 1 / (sqrt(ux * ux + uy * uy + uz * uz) || 1); ux *= l; uy *= l; uz *= l;
         const cx = uy * tz - uz * ty, cy = uz * tx - ux * tz, cz = ux * ty - uy * tx, s = i / 3; F[s * 6] = cx; F[s * 6 + 1] = cy; F[s * 6 + 2] = cz; F[s * 6 + 3] = ux; F[s * 6 + 4] = uy; F[s * 6 + 5] = uz;
         for (let v = from[s]; v < from[s + 1]; v++) { const c = L[v * 4], h = L[v * 4 + 1], m = L[v * 4 + 2], n = L[v * 4 + 3], o = v * 3; p[o] = A[i] + cx * c + ux * h; p[o + 1] = A[i + 1] + cy * c + uy * h; p[o + 2] = A[i + 2] + cz * c + uz * h; q[o] = cx * m + ux * n; q[o + 1] = cy * m + uy * n; q[o + 2] = cz * m + uz * n; }
       }

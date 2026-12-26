@@ -289,9 +289,18 @@ const PATTERNS = {
 // Metres between points of cloth.
 const SPACING = { shorts: 0.0135, tube: 0.0115, skirt: 0.0155, jeans: 0.0190, denims: 0.0185, shreds: 0.0190, skinny: 0.0155, hoodie: 0.0190, crop: 0.0175 };
 
+const keeper = (p) => (x, y, z) => { let m = -1; for (const c of p.cuts) m = Math.max(m, c(x, y, z)); return m; };
+const cuffsOf = (p) => p.cuts.find((c) => c.cuff)?.cuff;
+/** How far inside the garment a point of the body is, whatever else is on top. */
+function inside(p) {
+  const keep = keeper(p), cuffs = cuffsOf(p);
+  return p.part ? (x, y, z, arm) => (arm > 0.6 ? -cuffs(x, y, z) : -keep(x, y, z)) : (x, y, z, arm) => (arm > 0.3 ? -1 : p.feet > y ? Math.min(-keep(x, y, z), -p.field(x, y, z)) : -keep(x, y, z)); // toes stick out in front of a hem
+}
+export const covering = (b, kind, opts) => inside(PATTERNS[kind](b, opts));
+
 /** Cut a garment for this body. Returns the mesh in the body's unposed space. */
 export function cutGarment(b, kind, opts) {
-  const p = PATTERNS[kind](b, opts), keep = (x, y, z) => { let m = -1; for (const c of p.cuts) m = Math.max(m, c(x, y, z)); return m; };
+  const p = PATTERNS[kind](b, opts), keep = keeper(p);
   // Skip the parts that are going to be cut away, and calm steep slopes for the mesher.
   // The mesher first asks about the middle of a block of cells: that may lie past a cut while a corner of it does not.
   let block = 0;
@@ -313,7 +322,7 @@ export function cutGarment(b, kind, opts) {
   m.edge = new Float32Array(n); m.pin = new Float32Array(n); m.lay = new Float32Array(n * 4);
   // Distances from the waistband and from the hem, for finishing details.
   m.head = new Float32Array(n).fill(9); m.tail = new Float32Array(n).fill(9);
-  const hems = p.cuts.find((c) => c.hem), cuffs = p.cuts.find((c) => c.cuff)?.cuff; if (p.part) { m.part = new Float32Array(n); m.round = new Float32Array(n * 2); }
+  const hems = p.cuts.find((c) => c.hem), cuffs = cuffsOf(p); if (p.part) { m.part = new Float32Array(n); m.round = new Float32Array(n * 2); }
   for (let i = 0; i < n; i++) {
     const x = m.position[i * 3], y = m.position[i * 3 + 1], z = m.position[i * 3 + 2];
     m.edge[i] = -keep(x, y, z);
@@ -325,8 +334,7 @@ export function cutGarment(b, kind, opts) {
     if (p.hold === 'all') m.pin[i] = mix(0.04, 0.25, step(0.030, 0.004, m.edge[i])); // it grips all over, and most along its edges
     if (p.hold === 'top') m.pin[i] = m.edge[i] < 0.034 && y > b.hipLine ? 0.25 : 0;
   }
-  // How far inside the garment a point of the body is, whatever else is on top.
-  if (p.part) { m.sleeves = true; m.covers = (x, y, z, arm) => (arm > 0.6 ? -cuffs(x, y, z) : -keep(x, y, z)); } else m.covers = (x, y, z, arm) => (arm > 0.3 ? -1 : p.feet > y ? Math.min(-keep(x, y, z), -p.field(x, y, z)) : -keep(x, y, z)); // toes stick out in front of a hem
+  m.sleeves = Boolean(p.part);
   m.hem = 9; for (let i = 0; i < n; i++) if (!(m.part?.[i] > 0.4)) m.hem = Math.min(m.hem, m.position[i * 3 + 1]);
   m.firm = p.firm || 0; m.feet = Boolean(p.feet); m.open = Boolean(p.open); // one tube round both legs
   m.marks = { waist: b.waist, crotch: p.crotch ?? b.crotch, rise: p.rise, ...p.marks };

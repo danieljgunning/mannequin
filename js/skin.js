@@ -67,12 +67,12 @@ export function skinMaterial() {
   const m = new THREE.MeshPhysicalMaterial({ color: FINISH, roughness: 0.62, clearcoat: 0.08, clearcoatRoughness: 0.55, specularIntensity: 0.42 });
   const own = (m.userData = { fold: { value: new THREE.Vector4() }, crease: { value: 0 }, under: { value: new THREE.Vector4() }, underCrease: { value: 0 }, underMid: { value: 0.085 }, brawn: { value: 0 } });
   m.onBeforeCompile = (s) => {
-    s.uniforms.uFold = own.fold; s.uniforms.uCrease = own.crease; s.uniforms.uUnder = own.under; s.uniforms.uUnderCrease = own.underCrease; s.uniforms.uUnderMid = own.underMid; s.uniforms.uBrawn = own.brawn;
+    s.uniforms.uFold = own.fold; s.uniforms.uCrease = own.crease; s.uniforms.uUnder = own.under; s.uniforms.uUnderCrease = own.underCrease; s.uniforms.uUnderMid = own.underMid; s.uniforms.uBrawn = own.brawn; s.uniforms.uThree = { value: 3 };
     tuck(s); sinkBehindCloth(s);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aShade; varying float vShade; attribute vec3 aStood; varying vec3 vStood; attribute vec4 aHis; varying vec4 vHis;')
       .replace('#include <begin_vertex>', 'vShade = aShade; vStood = aStood; vHis = aHis;\n#include <begin_vertex>');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-        varying float vShade; varying vec3 vStood; uniform vec4 uFold; uniform float uCrease; uniform vec4 uUnder; uniform float uUnderCrease; uniform float uUnderMid; uniform float uBrawn; varying vec4 vHis; uniform mat3 normalMatrix;
+        varying float vShade; varying vec3 vStood; uniform vec4 uFold; uniform float uCrease; uniform vec4 uUnder; uniform float uUnderCrease; uniform float uUnderMid; uniform float uBrawn; uniform int uThree; varying vec4 vHis; uniform mat3 normalMatrix;
         ${TORSO}`)
       // The crease under the seat. The skin above rolls in under itself and meets the thigh along a fine line, which the
       // mesh is too coarse for, so the light is bent here instead. The fold under the bust is the same, but
@@ -81,8 +81,9 @@ export function skinMaterial() {
         float foldLine = 0., foldRoll = 0., foldNear = 0., cut = 0.;
         if (uBrawn > .001 && vHis.w > .02 && vHis.y > .86 && vHis.y < 1.46) {
           vec2 p = vec2(abs(vHis.x), vHis.y); float front = smoothstep(.025, .065, vHis.z), back = 1. - smoothstep(-.045, -.005, vHis.z), e = .0012, on = uBrawn * smoothstep(.02, .7, vHis.w);
-          vec2 here = front > 0. ? chest(p) : spine(p), across = front > 0. ? chest(p + vec2(e, 0.)) : spine(p + vec2(e, 0.)), up = front > 0. ? chest(p + vec2(0., e)) : spine(p + vec2(0., e));
-          vec2 slope = vec2((across.x - here.x) * sign(vHis.x), up.x - here.x) / e * on * max(front, back);
+          vec2 here = vec2(0.), slope = here;
+          for (int k = 0; k < uThree; k++) { vec2 q = p + vec2(k == 0 ? e : 0., k == 1 ? e : 0.); here = front > 0. ? chest(q) : spine(q); if (k == 0) slope.x = here.x; if (k == 1) slope.y = here.x; } // a step across, a step up, and here
+          slope = (slope - here.x) * vec2(sign(vHis.x), 1.) / e * on * max(front, back);
           vec3 tx = normalMatrix[0] - normal * dot(normalMatrix[0], normal), ty = normalMatrix[1] - normal * dot(normalMatrix[1], normal);
           normal = normalize(normal - tx * slope.x - ty * slope.y); cut = clamp(here.y * on * max(front, back), 0., 1.);
         }

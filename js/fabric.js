@@ -1,56 +1,36 @@
-// Cloth close up. Each fabric is woven, knitted or grained once, thread by thread, into a small picture
-// that repeats without a join. Red is how high the surface stands, green how dark the dye took, blue where
-// the pale cross thread shows, and alpha is slow unevenness for use at larger sizes.
+// The pictures cloth is made with (weave.js and wash.js), drawn in the background and kept.
 import * as THREE from 'three';
 
-const fr = (v) => v - Math.floor(v), clamp = (v) => Math.min(1, Math.max(0, v));
-const rnd = (a, b = 0) => fr(Math.sin(a * 127.1 + b * 311.7) * 43758.5453);
-const soft = (t) => t * t * (3 - 2 * t);
-/** Smooth noise that repeats after `nx` by `ny` cells. */
-function noise(u, v, nx, ny, seed = 0) {
-  const x = u * nx, y = v * ny, i = Math.floor(x), j = Math.floor(y), f = soft(x - i), g = soft(y - j), at = (a, b) => rnd(((a % nx) + nx) % nx + seed, ((b % ny) + ny) % ny + seed * 1.7);
-  return (at(i, j) * (1 - f) + at(i + 1, j) * f) * (1 - g) + (at(i, j + 1) * (1 - f) + at(i + 1, j + 1) * f) * g;
-}
-const uneven = (u, v) => 0.5 * noise(u, v, 5, 5, 3) + 0.3 * noise(u, v, 13, 13, 8) + 0.2 * noise(u, v, 31, 31, 5);
-
-/** A twill: each long thread passes over `over` cross threads and under one, one step along each time. */
-const twill = (ends, picks, over, slub) => (u, v) => {
-  const cycle = over + 1, x = u * ends, y = v * picks, i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
-  const k = (((j - i) % cycle) + cycle) % cycle, thick = 1 + slub * (noise(u, v, ends, 6, 11) - 0.5);
-  if (k === over && Math.abs(fx - 0.5) < 0.62) { // a cross thread showing between the long ones
-    const c = 1 - (2 * fy - 1) ** 2; return [0.12 + 0.42 * c * (1 - 0.4 * (2 * fx - 1) ** 2), 0.5 + 0.35 * (rnd(j, 5) - 0.5), clamp(0.35 + c), uneven(u, v)];
-  }
-  const run = (k + fy) / over, crown = Math.sqrt(clamp(1 - (2 * fx - 1) ** 2 / thick)), ply = 0.05 * Math.sin((fy + fx * 0.8 + j) * 6.283 * 2);
-  return [clamp((0.35 + 0.6 * Math.sin(Math.PI * clamp(run))) * crown + ply), clamp(0.5 + 0.55 * (rnd(i, 2) - 0.5) + slub * 0.5 * (noise(u, v, ends, 5, 4) - 0.5) + 0.2 * (crown - 0.6)), 0, uneven(u, v)];
-};
-/** Plain knitting seen from the right side: columns of small Vs. */
-const knit = (wales, rows) => (u, v) => {
-  const x = u * wales, i = Math.floor(x), side = Math.abs(fr(x) - 0.5) * 2, leg = 1 - (2 * side - 1) ** 2, y = v * rows + side * 0.62, j = Math.floor(y), f = fr(y);
-  return [clamp((0.25 + 0.75 * leg) * (0.45 + 0.55 * Math.sin(Math.PI * f))), clamp(0.5 + 0.10 * (rnd(j % rows, 7) - 0.5) + 0.08 * (rnd(i, 1) - 0.5) + 0.25 * (leg - 0.6)), 0, uneven(u, v)];
-};
-/** Old denim, woven from thick uneven yarn as on the skinny jeans. Green is how readily each spot rubs pale, which is the crowns of the long
- *  threads, on some far more than others, and the cross threads between them. Blue is the dark in the gaps, and alpha blotches a finger wide. */
-const worn = (ends, picks) => {
-  const L = 96, table = (n, seed, fine) => Float32Array.from({ length: n * L }, (_, k) => { const i = Math.floor(k / L), t = (k % L) / L; return clamp(0.12 * rnd(i, seed) + 0.52 * noise(t, 0, fine, 1, seed + i * 3) + 0.52 * noise(t, 0.5, fine * 2, 1, seed + i * 5) - 0.08); });
-  let long, cross, blot; const M = 128, at = (t, i, v) => { const x = v * L, a = Math.floor(x) % L, f = x - Math.floor(x); return t[i * L + a] * (1 - f) + t[i * L + ((a + 1) % L)] * f; };
-  return (u, v) => {
-    long ||= table(ends, 21, 17); cross ||= table(picks, 57, 23); blot ||= Float32Array.from({ length: M * M }, (_, k) => { const a = (k % M) / M, b = Math.floor(k / M) / M; return 0.45 * noise(a, b, 9, 7, 3) + 0.33 * noise(a, b, 24, 15, 8) + 0.22 * noise(a, b, 52, 40, 5); });
-    const x = u * ends, y = v * picks, i = Math.floor(x) % ends, j = Math.floor(y) % picks, fx = fr(x), fy = fr(y), k = (((j - i) % 4) + 4) % 4, a = at(long, i, v), b = at(cross, j, u), slow = blot[(Math.floor(v * M) % M) * M + (Math.floor(u * M) % M)];
-    const wide = 0.72 + 0.55 * a, crown = Math.sqrt(clamp(1 - ((2 * fx - 1) / wide) ** 2)), weft = 1 - (2 * fy - 1) ** 2;
-    if (k === 3) return [0.10 + 0.40 * weft, clamp(0.14 + 1.0 * b * (0.35 + 0.65 * weft)), clamp(0.75 - 0.7 * weft), slow]; // the cross thread shows
-    const bead = Math.sin(Math.PI * (k + fy) / 3); return [clamp((0.30 + 0.70 * bead) * crown * (0.7 + 0.5 * a)), clamp(0.10 + 1.05 * a * crown * (0.35 + 0.65 * bead) + 0.42 * (b - 0.5)), clamp(1 - 1.6 * crown), slow];
-  };
-};
-const KINDS = { worn: worn(184, 224), plain: twill(104, 88, 1, 0.3), swim: knit(56, 72), denim: twill(96, 72, 3, 0.9), fleece: knit(40, 50) };
 /** How many metres of cloth one picture covers. */
-export const ACROSS = { plain: 0.034, swim: 0.02, denim: 0.044, fleece: 0.056, worn: 0.128 };
-const SIZE = { worn: 1024 };
+export const ACROSS = { plain: 0.034, swim: 0.02, denim: 0.090, crepe: 0.036, fleece: 0.056, worn: 0.128 };
 const made = {};
-export function fabric(kind) {
-  if (made[kind]) return made[kind];
-  const N = SIZE[kind] || 512, data = new Uint8Array(N * N * 4), draw = KINDS[kind];
-  for (let y = 0, o = 0; y < N; y++) for (let x = 0; x < N; x++) for (const v of draw((x + 0.5) / N, (y + 0.5) / N)) data[o++] = v * 255;
-  const t = new THREE.DataTexture(data, N, N);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
-  return (made[kind] = t);
+/** Those still being drawn. What they are for isn't shown until they are done (`Stage.made`). */
+export const weaving = new Set();
+let loom = null;
+function start() {
+  loom = new Worker(new URL('./loom.js', import.meta.url), { type: 'module' });
+  loom.onmessage = ({ data: { kind, image } }) => { const t = made[kind]; t.image = image; t.needsUpdate = true; weaving.delete(kind); if (!weaving.size) { loom.terminate(); loom = null; } };
+  loom.onerror = (e) => { console.error('Loom:', e.message); weaving.clear(); loom = null; }; // better plain cloth than none
 }
+const picture = (kind) => {
+  if (made[kind]) return made[kind];
+  if (!loom) start(); weaving.add(kind); loom.postMessage(kind);
+  const t = (made[kind] = new THREE.DataTexture(new Uint8Array(4).fill(128), 1, 1)); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; return t;
+};
+export function fabric(kind) { const t = picture(kind); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t; }
+/** Smooth random unevenness for the shaders, which is most of what makes cloth and leather look real. They look the numbers up here, as
+ *  making them up for every pixel is slow, and takes the graphics card seconds to get ready for. Each spot holds its own and the next ones
+ *  across, down and both. */
+const chance = () => {
+  const N = 256, data = new Uint8Array(N * N * 4), part = (v) => v - Math.floor(v), at = new Uint8Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let a = part(x * 0.1031), b = part(y * 0.1031), c = a; const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33); a += d; b += d; c += d; at[y * N + x] = Math.round(part((a + b) * c) * 255); }
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) for (let k = 0; k < 4; k++) data[(y * N + x) * 4 + k] = at[((y + (k >> 1)) % N) * N + ((x + (k & 1)) % N)];
+  const t = new THREE.DataTexture(data, N, N); t.needsUpdate = true; return t;
+};
+let numbers;
+export const mistiness = () => ({ uMist: { value: (numbers ||= chance()) } });
+export const MIST = `uniform highp sampler2D uMist;
+  float mist(vec2 p) { vec2 i = floor(p), f = p - i; f = f * f * (3. - 2. * f); vec4 h = texelFetch(uMist, ivec2(i) & 255, 0); vec2 a = mix(h.xz, h.yw, f.x); return mix(a.x, a.y, f.y); }`;
+
+/** The wear on his skinny jeans, once over the leg rather than repeated. */
+export const washed = () => picture('wash');

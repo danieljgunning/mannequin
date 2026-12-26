@@ -1,6 +1,7 @@
 // The mannequin on the turntable: skin, live measurements and the tape measure.
 import * as THREE from 'three';
-import { BODY_DEFAULT, calm, calmed, unfold, vertexNormals } from './body.js';
+import { BODY_DEFAULT, calm, calmed, unfold } from './body.js';
+import { vertexNormals } from './cloth/smooth.js';
 import { skinMaterial, tuckedDepth } from './skin.js';
 import { Poser, stance } from './pose.js';
 
@@ -37,7 +38,7 @@ export class Figure {
     this.group.add(this.mesh);
     this.scale = 1;
     this.followers = []; // what is fitted to the body and goes with it into a pose, besides the bikini
-    this.poser = new Poser(body); this.name = 'stand';
+    this.poser = new Poser(body, { positions: this.rest, joints: this.restJoints }); this.name = 'stand';
     this.buildTape();
   }
 

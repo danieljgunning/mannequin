@@ -1,7 +1,7 @@
 // Tattoo artwork: the flash designs (drawn in sigils.js), lettering and uploads.
 // Every design is drawn on a 512 x 512 canvas in one ink colour (black here;
 // the tattoo material tints it).
-import { SIGILS, sigil } from './sigils.js';
+import { SIGILS } from './sigils.js';
 
 export const ART = 512;
 const TAU = Math.PI * 2;
@@ -220,20 +220,34 @@ const DESIGNS = {
 
 export const FLASH = Object.fromEntries(Object.entries(SIGILS).map(([id, [name]]) => [id, name]));
 
-const cache = new Map(), FINE = 2; // drawn at twice the size, since some run the length of a back
+const cache = new Map(), waiting = new Map(), FINE = 2; // drawn at twice the size, since some run the length of a back
+let needle = null;
+/** Asks for a design in the background (needle.js). If that can't be had, it comes back empty rather than never. */
+function sent(id, size) {
+  if (!needle) {
+    needle = new Worker(new URL('./needle.js', import.meta.url), { type: 'module' });
+    needle.onmessage = ({ data: { id, size, image } }) => { const c = blank(); c.width = c.height = size; c.getContext('2d').putImageData(image, 0, 0); waiting.get(`${id} ${size}`)?.(c); waiting.delete(`${id} ${size}`); };
+    needle.onerror = (e) => { console.error('Needle:', e.message); for (const ok of waiting.values()) ok(blank()); waiting.clear(); needle = null; };
+  }
+  return new Promise((ok) => { waiting.set(`${id} ${size}`, ok); needle.postMessage({ id, size }); });
+}
 function drawn(id, size) {
-  if (SIGILS[id]) return sigil(id, size);
+  if (SIGILS[id]) return sent(id, size);
   const c = blank(), g = c.getContext('2d'); c.width = c.height = size; g.scale(size / ART, size / ART); (DESIGNS[id] || DESIGNS.fern)[1](g);
   return c;
 }
-/** A design's artwork. With `size`, a small one for a button. Each takes a moment to draw, so both are kept. */
+/** A design's artwork, in a moment. With `size`, a small one for a button. */
 export function flashArt(id, size) {
   const key = size ? `${id} ${size}` : id; if (cache.has(key)) return cache.get(key);
-  let c = size ? drawn(id, ART) : drawn(id, ART * FINE);
-  // Halved until it is near the size, or fine lines break up.
-  while (size && c.width > size) { const n = Math.max(size, c.width / 2), q = blank(); q.width = q.height = n; const g = q.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, n, n); c = q; }
-  cache.set(key, c);
-  return c;
+  const art = (async () => {
+    // The small ones all come from one drawing, halved until it is near the size, or fine lines break up.
+    if (!size) return drawn(id, ART * FINE);
+    let c = await (cache.get(`${id} of`) || (cache.set(`${id} of`, Promise.resolve(drawn(id, ART))), cache.get(`${id} of`)));
+    while (c.width > size) { const n = Math.max(size, c.width / 2), q = blank(); q.width = q.height = n; const g = q.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, n, n); c = q; }
+    return c;
+  })();
+  cache.set(key, art);
+  return art;
 }
 
 export const LETTERING = {
@@ -243,10 +257,13 @@ export const LETTERING = {
   caps: { name: 'Fine capitals', css: '"Cinzel"', size: 0.86 },
 };
 
+/** The list of lettering fonts comes in on its own time, so that the page needn't wait for it. Until then asking for one finds nothing. */
+const faces = new Promise((ok) => { const l = document.querySelector('link[media=print]'); if (!l) return ok(); l.addEventListener('load', ok); l.addEventListener('error', ok); setTimeout(ok, 6000); });
+
 export async function textArt(text, font) {
   const f = LETTERING[font] || LETTERING.script;
   const lines = (text || ' ').split('\n').slice(0, 4);
-  try { await document.fonts.load(`80px ${f.css}`, text); } catch { /* fall back to a system face */ }
+  try { await faces; await document.fonts.load(`80px ${f.css}`, text); } catch { /* fall back to a system face */ }
   const c = blank(), g = c.getContext('2d');
   let size = 200 * f.size;
   g.font = `${size}px ${f.css}, serif`;

@@ -2,8 +2,8 @@
 // pixel from where it lies on the pattern, over the cloth from fabric.js. Each garment has a `cut` of its own.
 import * as THREE from 'three';
 import { SINK, sinkBehindCloth, tuck } from './skin.js';
-import { ACROSS, fabric } from './fabric.js';
-import { SIDE, SPAN, wash } from './wash.js';
+import { ACROSS, MIST, fabric, mistiness, washed } from './fabric.js';
+import { SIDE, SPAN } from './wash.js';
 
 /** How deep the waistband is, in metres. */
 export const BAND = 0.036;
@@ -11,8 +11,7 @@ export const BAND = 0.036;
 // `w` is the size of a pixel on the cloth, so lines fade out instead of sparkling far away.
 const TOOLS = `
   float gStitch, gSeam;
-  float hash2(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-  float mist(vec2 p) { vec2 i = floor(p), f = p - i; f = f * f * (3. - 2. * f); return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
+  ${MIST}
   float line(float d, float half_, float w) { return clamp((half_ + .5 * w - abs(d)) / w, 0., 1.) * min(1., max(2. * half_ / w, .36)); }
   float bump(float d, float wide) { float t = clamp(abs(d) / wide, 0., 1.); return sqrt(1. - t * t); }
   float over(float d, float w) { return smoothstep(-.0005 - .5 * w, .0005 + .5 * w, d); } // 1 where d is above zero
@@ -113,7 +112,7 @@ const JEANS = `
     // Creases: pulled across from between the legs, long ones down them, and shorter ones stacked behind the knee and above the feet.
     vec2 o = vec2(abs(r.x) - .012, r.y - uCrotch - .004); float away = length(o), knee = exp(-pow((r.y - uCrotch * .60) / .085, 2.)), foot = smoothstep(.26, .03, low) * smoothstep(.012, .035, low);
     float pull = mist(vec2(atan(o.y, o.x) * 5.2 + which, away * 8.)) * smoothstep(.01, .05, away) * exp(-away / .11), stack = mist(vec2(s * 9. + which, r.y * 46. + 2.2 * mist(vec2(s * 13. + which, r.y * 7.))));
-    h += body * (.0060 * pull + .0110 * mist(vec2(s * 17. + which + 1.4 * mist(vec2(r.y * 9., which)), r.y * 4.)) * smoothstep(.03, .14, below) + .0100 * stack * (foot + (front ? .35 : .8) * knee));
+    h += body * (.0038 * pull + .0110 * mist(vec2(s * 17. + which + 1.4 * mist(vec2(r.y * 9., which)), r.y * 4.)) * smoothstep(.03, .14, below) + .0100 * stack * (foot + (front ? .35 : .8) * knee));
     // Worn pale down the front of the thighs, over the seat and at the knees, and along the tops of the creases.
     float face_ = smoothstep(.35, .98, abs(l.z)), thigh = front ? smoothstep(uCrotch + .13 + .05 * mist(vec2(s * 20., 6.)), uCrotch - .15, r.y) * smoothstep(uCrotch * .12, uCrotch * .80, r.y) : .75 * exp(-pow((r.y - uCrotch - .045) / .070, 2.)) + .35 * smoothstep(uCrotch, uCrotch * .7, r.y) * smoothstep(.1, uCrotch * .5, r.y);
     gWear += body * (.46 * face_ * thigh * (.72 + .56 * mist(vec2(s * 30. + which, r.y * 9.))) + .20 * (pull * exp(-away / .10) * 1.1 + (stack - .5) * (foot + .6 * knee)));
@@ -268,18 +267,18 @@ const FLEECE = { yarn: 'fleece', deep: .00034, loose: .0008, uneven: .02, tint: 
 /** How each garment is made up, of what cloth, how uneven that hangs, and how it takes the light. */
 const MAKE = {
   shorts: { cut: SHORTS, yarn: 'plain', loose: .0008, uneven: .12, tint: .45, light: {}, thread: `vec2((r.x > 0. ? -1. : 1.) * (l.y > 0. ? 1. : -1.) * (l.x - .5 * l.w), r.y)` },
-  jeans: { cut: JEANS, yarn: 'denim', loose: .0010, uneven: .16, tint: .50, light: { roughness: 0.88, sheenRoughness: 0.8, specularIntensity: 0.18 }, thread: `vec2((r.x > 0. ? -1. : 1.) * (l.y > 0. ? 1. : -1.) * (l.x - .5 * l.w), r.y)`, tone: `
+  jeans: { cut: JEANS, yarn: 'denim', deep: .00020, loose: .0012, uneven: .18, tint: 0, light: { roughness: 0.88, sheenRoughness: 0.8, specularIntensity: 0.18 }, thread: `vec2((r.x > 0. ? -1. : 1.) * (l.y > 0. ? 1. : -1.) * (l.x - .5 * l.w), r.y)`, tone: `
         // Only the long threads are dyed, and only on the outside, so the cross threads show white and rubbing brings the white out.
-        vec3 white = mix(vec3(.80, .82, .82), diffuseColor.rgb, .25); base = mix(base, white, clamp(.16 * yarn.b + .42 * max(gWear, 0.) * (.75 + .5 * yarn.r), 0., .75)); base *= (1. + .5 * min(gWear, 0.)) * (1. - .55 * gDip);
+        vec3 white = mix(vec3(.80, .82, .82), diffuseColor.rgb, .25); float n = (yarn.g - .5) * (1. - gMetal); base *= 1. + .62 * n; base = mix(base, white, clamp(.15 * yarn.b * near + .05 * (1. - near) + .10 * max(n, 0.) + max(gWear, 0.) * (.34 + .10 * yarn.r + .55 * n), 0., .75)); base *= (1. + .5 * min(gWear, 0.)) * (1. - .55 * gDip);
         base = mix(base, vec3(.30, .135, .045) * (.85 + .3 * mist(vRest.xy * 900.)), gHide); base = mix(base, vec3(.50, .235, .055), .92 * clamp(gStitch, 0., 1.)); base = mix(base, vec3(.62, .40, .23), gMetal);` },
-  skinny: { cut: SKINNY, yarn: 'worn', deep: .00020, loose: .0007, uneven: 0, tint: 0, light: { roughness: 0.90, sheenRoughness: 0.85, specularIntensity: 0.14 }, sizes: ({ floor }) => ({ uWash: { value: wash() }, uFloor: { value: floor } }), thread: `vec2((r.x > 0. ? -1. : 1.) * (l.y > 0. ? 1. : -1.) * (l.x - .5 * l.w), r.y)`, tone: `
+  skinny: { cut: SKINNY, yarn: 'worn', deep: .00020, loose: .0007, uneven: 0, tint: 0, light: { roughness: 0.90, sheenRoughness: 0.85, specularIntensity: 0.14 }, sizes: ({ floor }) => ({ uWash: { value: washed() }, uFloor: { value: floor } }), thread: `vec2((r.x > 0. ? -1. : 1.) * (l.y > 0. ? 1. : -1.) * (l.x - .5 * l.w), r.y)`, tone: `
         // The dye rubs off to near white, dirt lies over that, and grime darkens the lot. These are the colours the photo was measured in.
         if (gFray < 0.) discard; float shade = base.g / max(diffuseColor.g, 1e-4), n = (textureGrad(uYarn, t, tx * .5, ty * .5).g - .40) * 3.2, plain_ = 1. - max(gFluff, gMetal), blot = (yarn.a - .5) * 2.; n *= plain_;
         float rub = clamp(gWear + .10 * blot * plain_, 0., 1.); base = mix(diffuseColor.rgb, mix(vec3(.40, .50, .50), vec3(.55, .53, .40), gCream), clamp(rub + n * (.07 + .22 * rub) + .095 * max(n, 0.) * max(n, 0.), 0., .95));
         gDirt *= 1. - .22 * n + .30 * blot; gGrime *= (1. - .25 * n - .20 * blot) * (1. - .7 * gCream); gDirt *= 1. - .5 * gCream; shade *= max(1. + .24 * n, .35) * (1. - .30 * yarn.b * near);
         base = mix(base, vec3(.158, .155, .098), clamp(gDirt, 0., .95)); base = mix(base, vec3(.011, .015, .015), clamp(gGrime, 0., .85)) * shade * (1. - .60 * gDip);
         base = mix(base, mix(vec3(.21, .16, .062), vec3(.42, .20, .035), clamp(gGold, 0., 1.)), .88 * clamp(gStitch, 0., 1.)); base = mix(base, vec3(.30, .36, .27), gMetal); base = mix(base, vec3(.47, .43, .33) * (.7 + .6 * yarn.r), .85 * gFluff);` },
-  skirt: { cut: SKIRT, yarn: 'plain', loose: .0007, uneven: .04, tint: .12, thread: ROUND, light: { roughness: 0.62, sheenRoughness: 0.45, specularIntensity: 0.45 } },
+  skirt: { cut: SKIRT, yarn: 'crepe', deep: .00014, loose: .0007, uneven: .04, tint: .16, thread: ROUND, light: { roughness: 0.62, sheenRoughness: 0.45, specularIntensity: 0.45 } },
   tube: { cut: TUBE, yarn: 'swim', loose: .0002, uneven: .04, tint: .12, thread: ROUND, light: { roughness: 0.74, sheenRoughness: 0.5 } },
   hoodie: { ...FLEECE, cut: HOODIE, thread: `l.z > .5 ? vec2(onArm(r, i).y * .065, onArm(r, i).x) : vec2(l.x, r.y)`, sizes: ({ zip, low, arm, band, cuff }) => ({ uBand: { value: new THREE.Vector2(band, cuff) }, uFrom: { value: new THREE.Vector3(...arm.from) }, uAlong: { value: new THREE.Vector3(...arm.u) }, uZip: { value: new THREE.Vector3(zip, low, arm.len) } }) },
   hood: { ...FLEECE, cut: HOOD, thread: 'l.xy' },
@@ -287,7 +286,7 @@ const MAKE = {
 MAKE.crop = MAKE.hoodie;
 
 // Hers are made the same way. They hang closer at the top, so there is less pulling between the legs, which on paler denim shows as a star.
-MAKE.denims = { ...MAKE.jeans, cut: JEANS.replace('.0060 * pull', '.0016 * pull').replace('(pull * exp(-away / .10) * 1.1', '(pull * exp(-away / .10) * .35') };
+MAKE.denims = { ...MAKE.jeans, cut: JEANS.replace('.0038 * pull', '.0016 * pull').replace('(pull * exp(-away / .10) * 1.1', '(pull * exp(-away / .10) * .35') };
 
 // And her shredded ones, in black: sewn in black thread, with a silver button and rivets. The denim is rugged: thick uneven yarn, crushed into
 // hard little creases that run into one another, with the dye rubbed off along their crowns and scuffed away in dry patches.
@@ -313,8 +312,9 @@ MAKE.shreds = { ...MAKE.denims, yarn: 'worn', deep: .00042, loose: .0014, uneven
 const bend = `{ vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition), a = cross(dy, normal), b = cross(normal, dx); float det = dot(dx, a) * faceDirection;
   normal = normalize(abs(det) * normal - sign(det) * ((hx - hh) * a + (hy - hh) * b)); }`;
 
+/** What a garment is drawn with. Without `marks`, from its cutting, it can't be drawn yet, but the graphics card can get it ready. */
 export function clothMaterial({ id, marks }) {
-  const make = MAKE[id], u = { uYarn: { value: fabric(make.yarn) }, uCrotch: { value: marks.crotch }, ...make.sizes?.(marks) };
+  const make = MAKE[id], u = { uThree: { value: 3 }, ...(marks && { uYarn: { value: fabric(make.yarn) }, uCrotch: { value: marks.crotch }, ...mistiness(), ...make.sizes?.(marks) }) };
   const m = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, roughness: 0.80, sheen: 1, sheenRoughness: 0.55, specularIntensity: 0.30, ...make.light });
   m.customProgramCacheKey = () => `cloth-${id}`;
   m.onBeforeCompile = (s) => {
@@ -323,13 +323,14 @@ export function clothMaterial({ id, marks }) {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aRest; attribute vec4 aInfo, aLay; varying vec3 vRest; varying vec4 vInfo, vLay;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = aRest; vLay = aLay; vInfo = aInfo;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vRest; varying vec4 vInfo, vLay; uniform sampler2D uYarn; uniform float uCrotch;
+      varying vec3 vRest; varying vec4 vInfo, vLay; uniform sampler2D uYarn; uniform float uCrotch; uniform int uThree;
       ${TOOLS}${make.cut}
       vec2 thread(vec3 r, vec4 l, vec4 i) { return ${make.thread}; }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 rx = dFdx(vRest), ry = dFdy(vRest); vec4 lx = dFdx(vLay), ly = dFdy(vLay), ix = dFdx(vInfo), iy = dFdy(vInfo);
         float w = clamp(max(length(rx), length(ry)), .00004, .01), near = 1. - smoothstep(.0003, .0016, w);
-        float hx = cut(vRest + rx, vInfo + ix, vLay + lx, w), hy = cut(vRest + ry, vInfo + iy, vLay + ly, w); gStitch = gSeam = 0.; float hh = cut(vRest, vInfo, vLay, w);
+        float hx, hy, hh = 0.; // here, one pixel across and one down, going round rather than written out three times, which takes the graphics card seconds to make ready
+        for (int k = 0; k < uThree; k++) { float a = k == 0 ? 1. : 0., b = k == 1 ? 1. : 0.; gStitch = gSeam = 0.; hy = hh; hh = cut(vRest + a * rx + b * ry, vInfo + a * ix + b * iy, vLay + a * lx + b * ly, w); if (k == 0) hx = hh; }
         vec2 uv = thread(vRest, vLay, vInfo), gx = thread(vRest + rx, vLay + lx, vInfo + ix) - uv, gy = thread(vRest + ry, vLay + ly, vInfo + iy) - uv;
         if (dot(gx, gx) > 9. * w * w) gx = vec2(w, 0.); if (dot(gy, gy) > 9. * w * w) gy = vec2(0., w); // across a seam
         const float A = ${(1 / ACROSS[make.yarn]).toFixed(3)}; vec2 t = uv * A, tx = gx * A, ty = gy * A;

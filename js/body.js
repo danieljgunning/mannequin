@@ -1,6 +1,7 @@
 // The body: two sculpted mannequins and their sliders (tools/form.py), blended and posed at
 // the shoulders, then smoothed with one round of Catmull-Clark subdivision.
 // Metres, facing +z, soles at y = 0, +x on the viewer's right.
+import { vertexNormals } from './cloth/smooth.js';
 
 export const BODY_DEFAULT = {
   form: 0, height: 172, weight: 0, muscle: 0,
@@ -48,35 +49,47 @@ export function shapeWeights(b) {
   return w;
 }
 
+/** A list from the body file. It is packed as tools/squeeze.py says: whole numbers, each as its difference from the one before,
+ *  the low bytes of all of them and then the higher ones. `rows` of `cols` were laid down column by column. */
+function unpack(b, at, rows, cols, size, out, step = 1) {
+  const n = rows * cols; let v = 0;
+  for (let i = 0; i < n; i++) {
+    let z = b[at + i]; if (size > 1) z |= b[at + n + i] << 8; if (size > 2) z |= b[at + 2 * n + i] << 16;
+    v += (z >>> 1) ^ -(z & 1); out[cols === 1 ? i : (i % rows) * cols + ((i / rows) | 0)] = v * step;
+  }
+  return out;
+}
+
 export class BodyModel {
+  /** The two figures as they come are first in the file and what the sliders do after, so they can be drawn while that is on its way. `whole` is when it is here. */
   static async load(url) {
     const res = await fetch(url);
     if (!res.ok) throw new Error('The body file could not be loaded.');
-    return new BodyModel(await res.arrayBuffer());
+    const from = res.body.getReader(); let b = new Uint8Array(1 << 18), got = 0;
+    const room = (n) => { if (n > b.length) { const more = new Uint8Array(n); more.set(b.subarray(0, got)); b = more; } };
+    const upTo = async (n) => { while (got < n) { const { done, value } = await from.read(); if (done) throw new Error('The body file stopped short.'); room(got + value.length); b.set(value, got); got += value.length; } };
+    await upTo(4); const at = 4 + new DataView(b.buffer).getUint32(0, true);
+    await upTo(at); const head = JSON.parse(new TextDecoder().decode(b.subarray(4, at)));
+    room(at + head.bytes); await upTo(at + head.first);
+    const model = new BodyModel(head, b, at);
+    model.whole = upTo(at + head.bytes).then(() => { model.learn(head.shapes.slice(1), b, at); });
+    return model;
   }
 
-  constructor(buf) {
-    const n = new DataView(buf).getUint32(0, true);
-    const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n)));
-    const at = 4 + n;
-    this.coarseCount = head.vertices;
+  constructor(head, b, at) {
+    const n = (this.coarseCount = head.vertices), total = n + head.joints.length, q = head.quads;
     this.jointNames = head.joints;
-    const total = head.vertices + head.joints.length;
-    this.base = new Float32Array(buf, at + head.base, total * 3);
-    this.quads = new Uint16Array(buf, at + head.faces, head.quads * 4);
-    this.armBytes = new Uint8Array(buf, at + head.arm, head.vertices * 2);
+    this.base = unpack(b, at + head.base, total, 3, 3, new Float32Array(total * 3), 1e-6);
+    this.quads = unpack(b, at + head.faces, q, 4, 3, new Uint16Array(q * 4));
+    this.armBytes = unpack(b, at + head.arm, n, 2, 2, new Uint8Array(n * 2));
     // The bones a pose turns (js/pose.js), and the four each point follows most.
-    this.bones = head.bones; this.follows = new Uint8Array(buf, at + head.follows, head.vertices * 4); this.share = new Uint8Array(buf, at + head.share, head.vertices * 4);
-    this.shapes = head.shapes.map((s) => ({
-      name: s.name, scale: s.scale, ids: new Uint16Array(buf, at + s.ids, s.count), delta: new Int16Array(buf, at + s.delta, s.count * 3),
-    }));
+    this.bones = head.bones; this.follows = unpack(b, at + head.follows, n, 4, 2, new Uint8Array(n * 4)); this.share = unpack(b, at + head.share, n, 4, 2, new Uint8Array(n * 4));
     // The shade that settles in hollows.
-    for (const g of ['female', 'male']) { this[`shade-${g}`] = new Uint8Array(buf, at + head[`shade-${g}`], head.fine); }
+    for (const g of ['female', 'male']) this[`shade-${g}`] = unpack(b, at + head[`shade-${g}`], head.fine, 1, 2, new Uint8Array(head.fine));
     // The crease under her seat, finer than the mesh could hold: how far below it each point is, and how clear it is there.
-    if (head.crease) {
-      const { count, ids, far, base, shapes } = head.crease, read = (o) => new Float32Array(buf, at + o, count * 2);
-      this.crease = { ids: new Uint16Array(buf, at + ids, count), far, base: read(base), shapes: Object.entries(shapes).map(([name, o]) => [name, read(o)]), coarse: new Float32Array(total * 3) };
-    }
+    const { count, ids, far, base, shapes } = head.crease, read = (o) => unpack(b, at + o, count, 2, 2, new Float32Array(count * 2)).map((v, i) => v * (i % 2 ? 1e-4 : 1e-5));
+    this.shapes = []; this.learn(head.shapes.slice(0, 1), b, at); // him
+    this.crease = { ids: unpack(b, at + ids, count, 1, 3, new Uint16Array(count)), far, base: read(base), shapes: Object.entries(shapes).map(([name, o]) => [name, read(o)]), coarse: new Float32Array(total * 3) };
     this.coarse = new Float32Array(total * 3);
     this.buildTopology();
     this.positions = new Float32Array(this.count * 3); // before posing
@@ -101,6 +114,11 @@ export class BodyModel {
     low = 9;
     for (let i = 0; i < this.coarseCount; i++) { const y = this.base[i * 3 + 1]; if (Math.abs(this.base[i * 3]) < 0.002 && y > knee + 0.05 && y < low) { low = y; this.lapAt = i; } }
   }
+
+  /** What each shape changes, in hundredths of a millimetre. */
+  learn(shapes, b, at) { for (const { name, count: n, ids, move } of shapes) this.shapes.push({ name, scale: 1e-5, ids: unpack(b, at + ids, n, 1, 3, new Uint16Array(n)), delta: unpack(b, at + move, n, 3, 2, new Int16Array(n * 3)) }); }
+  /** Whether they are all here that this body is made of. */
+  knows(b) { return Object.entries(shapeWeights(b)).every(([name, w]) => !w || this.shapes.some((s) => s.name === name)); }
 
   /** Points of the refined mesh: old vertices, then edges, then faces. */
   buildTopology() {
@@ -184,7 +202,6 @@ export class BodyModel {
 
   /** Where the crease under the seat runs on this build. */
   findCrease(w) {
-    if (!this.crease) return;
     const { ids, far, base, shapes, coarse: C } = this.crease;
     for (let i = 0; i < C.length; i += 3) C[i] = far;
     for (let q = 0; q < ids.length; q++) { C[ids[q] * 3] = base[q * 2]; C[ids[q] * 3 + 1] = base[q * 2 + 1]; }
@@ -192,7 +209,6 @@ export class BodyModel {
   }
   /** A smooth curve through it, by how far out from the middle: the mesh alone would leave it jagged. */
   drawCrease() {
-    if (!this.crease) return;
     const { ids, coarse: C } = this.crease, P = this.positions, M = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]); let clear = 0;
     for (const v of ids) {
       const d = C[v * 3], k = C[v * 3 + 1]; if (k < 0.02 || Math.abs(d) > 0.02) continue;
@@ -369,22 +385,4 @@ export function unfold(body, P, raw, even) {
     for (let i = 0; i < n; i++) if (0.7 * w[who[i]] >= 0.01) for (let a = 0; a < 3; a++) P[who[i] * 3 + a] = next[i * 3 + a];
   }
   return true;
-}
-
-export function vertexNormals(p, index, out) {
-  out.fill(0);
-  for (let i = 0; i < index.length; i += 3) {
-    const a = index[i] * 3, b = index[i + 1] * 3, c = index[i + 2] * 3;
-    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
-    const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    out[a] += nx; out[a + 1] += ny; out[a + 2] += nz;
-    out[b] += nx; out[b + 1] += ny; out[b + 2] += nz;
-    out[c] += nx; out[c + 1] += ny; out[c + 2] += nz;
-  }
-  for (let i = 0; i < out.length; i += 3) {
-    const l = Math.sqrt(out[i] * out[i] + out[i + 1] * out[i + 1] + out[i + 2] * out[i + 2]) || 1;
-    out[i] /= l; out[i + 1] /= l; out[i + 2] /= l;
-  }
-  return out;
 }

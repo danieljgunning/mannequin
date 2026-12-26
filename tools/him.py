@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from squeeze import load, save  # noqa: E402
 
 # How far he is taken towards her, by height. Not the chest, which is his own.
 LIKE = ((0, 0.45), (0.10, 0.50), (0.45, 0.55), (0.70, 0.45), (0.82, 0.24), (0.95, 0.20), (1.08, 0.18), (1.16, 0.0), (1.44, 0.0), (1.50, 0.55), (1.72, 0.65))
@@ -229,7 +230,7 @@ def patch(src, dst):
     from library import JOINTS
     from pack import light
     from stance import LOWER
-    raw = Path(src).read_bytes()
+    raw = load(src)
     at = 4 + struct.unpack("<I", raw[:4])[0]
     h, F, quads, shapes = read(src)
     if h.get("him"):
@@ -259,7 +260,7 @@ def patch(src, dst):
     h["him"] = True
     head = json.dumps(h, separators=(",", ":")).encode()
     head += b" " * (-len(head) % 4)
-    Path(dst).write_bytes(struct.pack("<I", len(head)) + head + blob)
+    save(dst, struct.pack("<I", len(head)) + head + blob)
     print(f"moved by up to {np.abs(P - F - shapes['male']).max() * 100:.1f} cm, {P[:n, 1].max() * 100:.1f} cm tall")
 
 

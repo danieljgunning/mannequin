@@ -173,5 +173,5 @@ export const SIGILS = {
   }, SOLID, 149],
 };
 
-/** A design, inked `size` across. */
+/** A design, inked `size` across. It takes a moment, so needle.js does it in the background. */
 export function sigil(id, size) { const [, draw, how, seed] = SIGILS[id], g = new Ink(seed, how.slim); draw(g); return g.draw(size, how); }

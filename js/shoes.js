@@ -2,13 +2,18 @@
 // Each shoe is drawn once, for her left foot, in metres: the foot's own directions, with the ankle over the origin, +z to the toe,
 // +x to the outside and the sole of her foot at y = 0. `fit()` puts the pair on her feet, and `bend()` takes them into the pose.
 import * as THREE from 'three';
-import { vertexNormals } from './body.js';
+import { vertexNormals } from './cloth/smooth.js';
+import { MIST, mistiness } from './fabric.js';
+import { once } from './kept.js';
+import { slowly } from './pace.js';
 import { dye, sinkBehindCloth } from './skin.js';
 
 export const { sin, cos, abs, min, max, hypot, sqrt, atan2, exp, PI, sign } = Math, TAU = PI * 2, DEG = PI / 180;
 export const clamp = (v, a = 0, b = 1) => min(b, max(a, v)), mix = (a, b, t) => a + (b - a) * t, step = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 export const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], sub = (a, b) => add(a, b, -1);
-export const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = (a) => { const l = hypot(...a) || 1; return a.map((v) => v / l); };
+export const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = (a) => { const [x, y, z] = a, l = sqrt(x * x + y * y + z * z) || 1; return [x / l, y / l, z / l]; };
+/** A value that changes smoothly along the shoe, from its size at a few places. Worked out once, as it is asked for a great many times. */
+export const along = (list, soft = 0.0025) => { const at = (z) => { let i = 0; while (i < list.length - 2 && z > list[i + 1][0]) i++; const [a, p] = list[i], [b, q] = list[i + 1]; return mix(p, q, clamp((z - a) / (b - a))); }; const a = list[0][0] - 5 * soft, n = 2400, d = (list.at(-1)[0] + 5 * soft - a) / n, table = Float64Array.from({ length: n + 1 }, (_, i) => { let sum = 0; for (let k = -4; k <= 4; k++) sum += at(a + i * d + k * soft); return sum / 9; }); return (z) => { const f = clamp((z - a) / d, 0, n - 0.001), i = f | 0; return table[i] + (table[i + 1] - table[i]) * (f - i); }; };
 
 
 // --- Making pieces ------------------------------------------------------------------
@@ -18,7 +23,8 @@ export function outline(pts) {
   const n = 720, c = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal'); c.arcLengthDivisions = 1400; const long = c.getLength(), raw = c.getSpacedPoints(n).slice(0, n);
   // Evened out along its length, or the bends between those points show in the rubber.
   const even = raw.map((_, i) => { let x = 0, z = 0, sum = 0; for (let d = -30; d <= 30; d++) { const w = exp(-((d / 13) ** 2)), p = raw[(i + d + n) % n]; x += p.x * w; z += p.z * w; sum += w; } return [x / sum, z / sum]; });
-  const at = (s) => { const f = (((s / long) % 1) + 1) % 1 * n, i = Math.floor(f) % n, t = f - Math.floor(f), g = (k) => { const a = even[(k + n - 1) % n], b = even[(k + 1) % n]; return unit([b[0] - a[0], 0, b[1] - a[1]]); }, p = even[i], q = even[(i + 1) % n], u = g(i), v = g((i + 1) % n); return { x: mix(p[0], q[0], t), z: mix(p[1], q[1], t), nx: mix(u[2], v[2], t), nz: -mix(u[0], v[0], t) }; }; // the last two point outwards
+  const way = even.map((_, k) => { const a = even[(k + n - 1) % n], b = even[(k + 1) % n]; return unit([b[0] - a[0], 0, b[1] - a[1]]); });
+  const at = (s) => { const f = (((s / long) % 1) + 1) % 1 * n, i = Math.floor(f) % n, t = f - Math.floor(f), j = (i + 1) % n, p = even[i], q = even[j], u = way[i], v = way[j]; return { x: mix(p[0], q[0], t), z: mix(p[1], q[1], t), nx: mix(u[2], v[2], t), nz: -mix(u[0], v[0], t) }; }; // the last two point outwards
   return { long, at };
 }
 /** How far that goes to the outside and the inside at each place along it. */
@@ -26,8 +32,42 @@ export function widths(line) {
   const n = 2400, P = Array.from({ length: n }, (_, i) => line.at((i / n) * line.long)); let toe = 0, heel = 0; P.forEach((p, i) => { if (p.z > P[toe].z) toe = i; if (p.z < P[heel].z) heel = i; });
   const side = (way) => { const list = []; for (let i = heel; ; i = (i + way + n) % n) { list.push(P[i]); if (i === toe) return list; } }, sides = [side(1), side(-1)];
   const find = (L, z) => { let a = 0, b = L.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (L[m].z < z) a = m; else b = m; } return mix(L[a].x, L[b].x, clamp((z - L[a].z) / (L[b].z - L[a].z || 1))); };
-  return Object.assign((z) => sides.map((L) => find(L, z)), { heel: P[heel].z, toe: P[toe].z });
+  // The middle between the two is asked for a great many times, so that is worked out once. Not right at the ends, where it is no longer clear.
+  const from = P[heel].z + 0.002, to = P[toe].z - 0.012, N = 4800, half = Float64Array.from({ length: N + 1 }, (_, i) => { const z = mix(from, to, i / N); return (find(sides[0], z) + find(sides[1], z)) / 2; });
+  const middle = (z) => { const f = clamp((z - from) / (to - from)) * N, i = min(N - 1, f | 0); return half[i] + (half[i + 1] - half[i]) * (f - i); };
+  return Object.assign((z) => sides.map((L) => find(L, z)), { heel: P[heel].z, toe: P[toe].z, middle });
 }
+
+/** How high a shoe is above each place, in squares of 1.5 mm, for whatever lies over it. */
+export class Heights {
+  constructor(from) { this.at = from ? from.at.slice() : new Float64Array(200 * 240).fill(-1); }
+  cell(x, z) { return (Math.round(x / 0.0015) + 100) * 240 + Math.round(z / 0.0015) + 60; }
+  mark([x, y, z]) { const k = this.cell(x, z); if (this.at[k] < y) this.at[k] = y; }
+  over(x, z) { const k = this.cell(x, z), { at } = this; let y = 0, sum = 0; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const h = at[k + a * 240 + b]; if (h >= 0) { const w = NEAR[a * a + b * b]; y += h * w; sum += w; } } return sum ? y / sum : 0; }
+}
+/** Shapes, or open lines, traced from a photo, laid out to be measured from quickly. */
+export class Outlines {
+  constructor(list, open = false) {
+    const S = []; this.open = open; this.run = this.edge = 0;
+    this.ends = list.map((P) => { let run = 0; for (let i = 0; i < P.length - (open ? 1 : 0); i++) { const a = P[i], b = P[(i + 1) % P.length], ex = b[0] - a[0], ey = b[1] - a[1], l = ex * ex + ey * ey; S.push(a[0], a[1], ex, ey, 1 / (l || 1), run, sqrt(l)); run += sqrt(l); } return S.length; });
+    this.S = Float64Array.from(S);
+  }
+  /** How far inside one of them a place is, less than 0 when it is outside. `edge` is then how far it is to the nearest edge, and `run` how far along that. */
+  at(x, y) {
+    const { S, ends, open } = this; let most = -99, least = Infinity, i = 0;
+    for (const end of ends) {
+      let best = Infinity, inside = false;
+      for (; i < end; i += 7) {
+        const dx = x - S[i], dy = y - S[i + 1], ex = S[i + 2], ey = S[i + 3], q = (dx * ex + dy * ey) * S[i + 4], t = q < 0 ? 0 : q > 1 ? 1 : q, px = dx - ex * t, py = dy - ey * t, d = px * px + py * py;
+        if (d < best) { best = d; if (d < least) { least = d; this.run = S[i + 5] + t * S[i + 6]; } }
+        if (!open && dy < 0 !== ey > dy && dx < (dy / ey) * ex) inside = !inside;
+      }
+      const d = inside ? sqrt(best) : -sqrt(best); if (d > most) most = d;
+    }
+    this.edge = sqrt(least); return most;
+  }
+}
+const NEAR = Array.from({ length: 9 }, (_, d) => exp(-d / 3));
 
 /** One material's worth of surface. `lay` is, for each point, how far along and up it lies and how far it is from the side and
  *  the end edges, and `shade` how open to the light it is. */
@@ -85,8 +125,7 @@ export function sole(kit, { long, at }, { rows, lugs, cut: [c0, c1], top, deep, 
 
 const LOOK = `
   varying vec4 vLay; varying float vOpen; float gLine, gRub;
-  float hash2(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-  float mist(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y); }
+  ${MIST}
   float line(float d, float half_, float w) { return clamp((half_ + .5 * w - abs(d)) / w, 0., 1.) * min(1., max(2. * half_ / w, .4)); }
   // Grain, a row of long stitches let in along the edges, and the crease where the border ends.
   float relief(vec4 l, float w) {
@@ -102,6 +141,7 @@ export function material({ grain = 0.00006, stitch = 0.0072, sew = -1, fold = 0,
   const mat = new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, ...m }), f = (v) => v.toFixed(6);
   const kind = [grain, stitch, sew, fold, rub, hem, relief, clip, shy].join(); mat.customProgramCacheKey = () => `boot-${kind}`;
   mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, mistiness());
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aLay; attribute float aOpen; varying vec4 vLay; varying float vOpen;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLay = aLay; vOpen = aOpen;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${(relief ? LOOK.replace(/float relief[^]*$/, relief) : LOOK).replaceAll('RIM_IN', f(hem + 0.0013)).replaceAll('RIM_OUT', f(hem - 0.0012)).replaceAll('GRAIN', f(grain)).replaceAll('STITCH', f(stitch)).replaceAll('SEW', f(sew)).replaceAll('FOLD', f(fold))}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -126,22 +166,47 @@ export function material({ grain = 0.00006, stitch = 0.0072, sew = -1, fold = 0,
 
 // --- On her feet ----------------------------------------------------------------------
 
-/** A pair of something, drawn by `make` in the materials `made`. The first of those takes the colour. `deep` is the thickness of the
+/** A picture made of numbers and not colours. */
+export const picture = (data, W, H) => { const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
+/** Something for the feet or the head, which goes with the body and isn't simulated. It is drawn the first time it is wanted, a little at a
+ *  time, and is `on` only once it is there to be seen. */
+export class Extra {
+  constructor(figure) { this.figure = figure; this.on = this.drawn = false; this.lift = 0; this.group = new THREE.Group(); this.group.visible = false; figure.group.add(this.group); figure.followers.push(this); }
+  /** Have it drawn, and unless there is no time for that, made up by the graphics card. */
+  ready(whole = true) {
+    const { stage } = this.figure;
+    return (this.coming ||= slowly(this.build()).then(() => whole && stage.prepare(this.group)).then(() => { this.drawn = true; this.figure.ondrawn?.(); }));
+  }
+  wear(color) {
+    if (color && !this.drawn) { this.ready(); color = null; }
+    const { figure } = this, was = this.on; this.on = this.group.visible = Boolean(color);
+    if (this.on) this.paint(color);
+    if (this.on !== was) { if (this.on) this.fit(); else { this.lift = 0; figure.place(); } }
+    figure.stage.invalidate();
+  }
+}
+
+/** A pair of something, drawn by `make` in the materials `made`. The first of those takes the colour. `also` in what it draws is
+ *  handed to `use`. It is only drawn once: after that it is kept in the browser under its `name`. `deep` is the thickness of the
  *  sole, `inside` how much room there is for the leg at each height, and `ball` how wide the foot it was drawn for is, if it is to be
  *  let out for a broader one. */
-export class Pair {
-  constructor(figure, { make, made, deep, inside = null, ball = 0, tint = (m, c) => dye(m, c, 0.3) }) {
-    Object.assign(this, { make, made, deep, inside, ball, tint, lift: 0 }); this.figure = figure; this.on = false; this.parts = []; figure.followers.push(this);
-  }
+export class Pair extends Extra {
+  constructor(figure, { name, make, made, deep, use = null, inside = null, ball = 0, tint = (m, c) => dye(m, c, 0.3) }) { super(figure); Object.assign(this, { name, make, made, deep, use, inside, ball, tint }); this.parts = []; }
 
-  /** Draw them, the first time they are wanted. */
-  build() {
-    const kits = this.make(); this.group = new THREE.Group(); this.figure.group.add(this.group);
+  *build() {
+    const { use, name, make } = this, { kits, also } = yield* once(`${name} ${THREE.REVISION}`, [`${name}.js`, 'shoes.js', 'zips.js'], function* () {
+      const { also, ...raw } = yield* make(), kits = {};
+      for (const k in raw) {
+        yield; const { pos, lay, shade, idx, across } = raw[k], n = shade.length, own = Float32Array.from(pos), index = new Uint32Array(idx.length * 2), twice = (a) => { const b = new Float32Array(a.length * 2); b.set(a); b.set(a, a.length); return b; };
+        index.set(idx); for (let i = 0; i < idx.length; i += 3) { index[idx.length + i] = idx[i] + n; index[idx.length + i + 1] = idx[i + 2] + n; index[idx.length + i + 2] = idx[i + 1] + n; }
+        kits[k] = { own, nor: vertexNormals(own, idx, new Float32Array(n * 3)), lay: twice(lay), shade: twice(shade), across: across && twice(across), index };
+      }
+      return { kits, also };
+    });
+    use?.(also);
     for (const name in kits) {
-      const { pos, lay, shade, idx } = kits[name], n = shade.length, own = Float32Array.from(pos), nor = vertexNormals(own, idx, new Float32Array(n * 3)), g = new THREE.BufferGeometry(), twice = (a) => { const b = new Float32Array(a.length * 2); b.set(a); b.set(a, a.length); return b; };
-      const index = new Uint32Array(idx.length * 2); index.set(idx); for (let i = 0; i < idx.length; i += 3) { index[idx.length + i] = idx[i] + n; index[idx.length + i + 1] = idx[i + 2] + n; index[idx.length + i + 2] = idx[i + 1] + n; }
-      const live = () => new THREE.BufferAttribute(new Float32Array(n * 6), 3).setUsage(THREE.DynamicDrawUsage);
-      g.setAttribute('position', live()); g.setAttribute('normal', live()); g.setAttribute('aLay', new THREE.BufferAttribute(twice(lay), 4)); g.setAttribute('aOpen', new THREE.BufferAttribute(twice(shade), 1)); if (kits[name].across) g.setAttribute('aAcross', new THREE.BufferAttribute(twice(kits[name].across), 1)); g.setIndex(new THREE.BufferAttribute(index, 1));
+      const { own, nor, lay, shade, across, index } = kits[name], n = own.length / 3, g = new THREE.BufferGeometry(), live = () => new THREE.BufferAttribute(new Float32Array(n * 6), 3).setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute('position', live()); g.setAttribute('normal', live()); g.setAttribute('aLay', new THREE.BufferAttribute(lay, 4)); g.setAttribute('aOpen', new THREE.BufferAttribute(shade, 1)); if (across) g.setAttribute('aAcross', new THREE.BufferAttribute(across, 1)); g.setIndex(new THREE.BufferAttribute(index, 1));
       const mesh = new THREE.Mesh(g, this.made[name]()); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; this.group.add(mesh);
       this.parts.push({ name, mesh, n, own, nor, stood: new Float32Array(n * 6), faces: new Float32Array(n * 6) });
     }
@@ -168,35 +233,36 @@ export class Pair {
       const px = ox + (x * c + z * s) * k, pz = oz + (-x * s + z * c) * k, nx = nor[o] * c + nor[o + 2] * s, nz = -nor[o] * s + nor[o + 2] * c, q = o + n * 3;
       stood[o] = px; stood[q] = -px; stood[o + 1] = stood[q + 1] = y * k; stood[o + 2] = stood[q + 2] = pz; faces[o] = nx; faces[q] = -nx; faces[o + 1] = faces[q + 1] = nor[o + 1]; faces[o + 2] = faces[q + 2] = nz;
     }
-    this.k = k; this.turn = turn; this.lift = this.deep * k; this.figure.place(); this.figure.redraw();
+    this.k = k; this.turn = turn; this.lift = this.deep * k; this.mid = [ox + (X[0] * c + Z[0] * s) * k, oz + (-X[0] * s + Z[0] * c) * k]; this.rim = null; this.figure.place(); this.figure.redraw();
+  }
+  /** How high it comes up her leg each way round, from straight in front. */
+  mouth() {
+    if (this.rim) return this.rim; const R = (this.rim = new Float32Array(24)), [x, z] = this.mid;
+    for (const { n, stood } of this.parts) for (let i = 0; i < n; i++) { const o = i * 3, a = stood[o] - x, b = stood[o + 2] - z; if (a * a + b * b > 0.0081) continue; const w = Math.round((atan2(a, b) / TAU + 1) * 24) % 24; if (stood[o + 1] > R[w]) R[w] = stood[o + 1]; }
+    return R;
   }
 
   /** How wide her foot is across the ball, for its length. */
   width(z0, k) { const P = this.figure.body.posed; let a = 9, b = -9; for (const v of this.foot) { const z = (P[v * 3 + 2] - z0) / k; if (z > 0.13 && z < 0.17) { a = min(a, P[v * 3]); b = max(b, P[v * 3]); } } return (b - a) / k; }
 
-  /** The foot of each goes with her foot, and its top with her shin. */
+  /** The foot of each goes with her foot, and its top with her shin: the turn at some height, on her left (0) or right (1). */
+  hold(poser, s, y, T) {
+    this.held ||= ['foot', 'lowerleg01'].map((b) => ['L', 'R'].map((s) => { const i = poser.at[`${b}.${s}`]; let best = 0, most = -1; for (let v = 0; v < poser.share.length; v++) if (poser.which[v] === i && poser.share[v] > most) { most = poser.share[v]; best = v >> 2; } return best; }));
+    const a = this.held[0][s] * 8, b = this.held[1][s] * 8, t = step(0.05, 0.19, y / this.k); for (let q = 0; q < 8; q++) T[q] = mix(poser.turns[a + q], poser.turns[b + q], t);
+  }
   bend(poser) {
     if (!this.on) return;
-    if (poser.on) this.held ||= ['foot', 'lowerleg01'].map((b) => ['L', 'R'].map((s) => { const i = poser.at[`${b}.${s}`]; let best = 0, most = -1; for (let v = 0; v < poser.share.length; v++) if (poser.which[v] === i && poser.share[v] > most) { most = poser.share[v]; best = v >> 2; } return best; }));
     const T = new Float32Array(8);
     for (const { n, mesh, stood, faces } of this.parts) {
       const { position, normal } = mesh.geometry.attributes;
       if (!poser.on) { position.array.set(stood); normal.array.set(faces); } else for (let i = 0; i < n * 2; i++) {
-        const s = i < n ? 0 : 1, a = this.held[0][s] * 8, b = this.held[1][s] * 8, t = step(0.05, 0.19, stood[i * 3 + 1] / this.k); for (let q = 0; q < 8; q++) T[q] = mix(poser.turns[a + q], poser.turns[b + q], t);
-        poser.carry(T, 0, stood, i * 3, position.array, i * 3, faces, normal.array);
+        this.hold(poser, i < n ? 0 : 1, stood[i * 3 + 1], T); poser.carry(T, 0, stood, i * 3, position.array, i * 3, faces, normal.array);
       }
       position.needsUpdate = normal.needsUpdate = true;
     }
   }
 
-  wear(color) {
-    const { figure } = this, was = this.on; this.on = Boolean(color);
-    if (this.on && !this.parts.length) this.build();
-    if (this.group) this.group.visible = this.on;
-    if (this.on) this.tint(this.parts[0].mesh.material, color);
-    if (this.on !== was) { if (this.on) this.fit(); else { this.lift = 0; figure.place(); } }
-    figure.stage.invalidate();
-  }
+  paint(color) { this.tint(this.parts[0].mesh.material, color); }
   pieces() { return this.on ? this.parts.map((p) => p.mesh) : []; }
   /** Where its surface is on the standing body, for a trouser leg to hang over. */
   outside() { return this.parts.map((p) => p.stood); }

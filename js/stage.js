@@ -3,10 +3,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Leaders } from './leaders.js';
+import { weaving } from './fabric.js';
 
 // three.js softens a shadow with five looks at random, which leaves its edge grainy. Many looks, evenly spread, leave it smooth.
-THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleavedGradientNoise[^;]*;\s*shadow = \([\s\S]*?\) \* 0\.2;/,
-  'shadow = 0.; for (int i = 0; i < 32; i++) shadow += texture(shadowMap, vec3(shadowCoord.xy + vogelDiskSample(i, 32, 0.) * radius, shadowCoord.z)) * (1. - (float(i) + .5) / 32.) / 16.;');
+// Where they are is written into a table, ordered so that the first few come from all over: when those are all in the light, or all in
+// the shade, the rest would only say the same, and are left out. The graphics card does this for every dot of the picture, so it adds up.
+const LOOKS = 32, FIRST = 12, spread = Array.from({ length: LOOKS }, (_, i) => { const k = (i * 13) % LOOKS, r = Math.sqrt((k + 0.5) / LOOKS), a = k * 2.399963; return `vec3(${[Math.cos(a) * r, Math.sin(a) * r, (1 - (k + 0.5) / LOOKS) * 2 / LOOKS].map((v) => v.toFixed(6))})`; });
+const look = 'float s = textureGrad(shadowMap, vec3(shadowCoord.xy + SPREAD[i].xy * radius, shadowCoord.z), vec2(0.), vec2(0.)); shadow += s * SPREAD[i].z;';
+THREE.ShaderChunk.shadowmap_pars_fragment = `const vec3 SPREAD[${LOOKS}] = vec3[${LOOKS}](${spread});\n` + THREE.ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleavedGradientNoise[^;]*;\s*shadow = \([\s\S]*?\) \* 0\.2;/,
+  `shadow = 0.; float lit = 0.; for (int i = 0; i < ${LOOKS}; i++) { ${look} lit += s; if (i == ${FIRST - 1} && (lit < .001 || lit > ${FIRST}. - .001)) { shadow = step(1., lit); break; } }`);
 
 export const MOODS = {
   studio: { back: '#e9e9e9', pool: '#ffffff', exposure: 1.0, env: 0.56, key: 62, keyPos: [2.7, 3.7, 2.7], angle: 0.42, fill: 7, rim: 26, beam: 0, shadow: 0.62 },
@@ -32,17 +37,20 @@ export class Stage {
   constructor(host) {
     this.host = host;
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' }));
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.share = 1; r.setPixelRatio(this.sharp());
     r.toneMapping = THREE.NeutralToneMapping;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap;
+    r.shadowMap.autoUpdate = false; // the shadow is drawn afresh only when something has moved in the light, and not when just the view has
     host.prepend(r.domElement);
     this.canvas = r.domElement;
+    this.canvas.addEventListener('webglcontextrestored', () => location.reload()); // the graphics card was taken away for a while, as phones do: all that was on it is gone, but the look is saved
     this.scene = new THREE.Scene();
+    this.ready = new WeakSet(); this.making = new Map(); this.times = []; this.idle = 0;
     this.camera = new THREE.PerspectiveCamera(26, 1, 0.05, 40);
     this.controls = new OrbitControls(this.camera, this.canvas);
     Object.assign(this.controls, { enableDamping: true, dampingFactor: 0.08, minDistance: 0.5, maxDistance: 7, minPolarAngle: 0.3, maxPolarAngle: 1.62, zoomSpeed: 0.8, rotateSpeed: 0.7 });
-    this.controls.addEventListener('change', () => this.invalidate());
+    this.controls.addEventListener('change', () => { this.dirty = true; });
     this.controls.addEventListener('start', () => { this.flight = null; });
 
     // Everything that turns with the figure.
@@ -61,7 +69,44 @@ export class Stage {
     r.setAnimationLoop((t) => this.tick(t));
   }
 
-  invalidate() { this.dirty = true; }
+  invalidate() { this.dirty = this.renderer.shadowMap.needsUpdate = true; }
+
+  /** How many dots of the picture there are to each of the page's. */
+  sharp() { return Math.min(window.devicePixelRatio || 1, 2); }
+  /** Draw with a share of those dots. */
+  soften(share) { const to = this.sharp() * share; if (this.renderer.getPixelRatio() !== to) { this.renderer.setPixelRatio(to); this.dirty = true; } }
+  /** Where a device can't keep up, the picture is drawn a little coarser while it moves, and sharp again as soon as it rests. If that makes
+   *  no difference, because it is not the drawing that holds it up, it stays sharp. */
+  keepUp(ms, moving) {
+    if (!moving) { this.times.length = 0; if (this.idle++ === 8) this.soften(1); return; }
+    if (this.idle > 8) { this.idle = 0; this.soften(this.share); return; } // the first picture after a rest says nothing
+    this.idle = 0; if (this.enough || !document.body.classList.contains('ready')) return;
+    this.times.push(ms); if (this.times.length < (ms > 120 ? 5 : 20)) return;
+    const usual = this.times.sort((a, b) => a - b)[this.times.length >> 1]; this.times.length = 0; // the odd hiccup doesn't count
+    if (this.before && usual > this.before * 0.88) { this.share = this.tried; this.enough = true; } else if (usual > 24 && this.share > 0.4) { this.before = usual; this.tried = this.share; this.share = Math.max(0.4, this.share * Math.max(0.5, Math.sqrt(18 / usual))); } else { this.before = 0; return; }
+    this.soften(this.share);
+  }
+  /** Whether the graphics card is ready to draw something. Each new material has to be made up for it first, up to half a second's work, and
+   *  drawing it at once would hold the whole page up for that. So it is made in the background, and left out of the picture meanwhile. */
+  made(o) {
+    const m = o.material; if (this.ready.has(m)) return true;
+    if (!this.making.has(m)) { this.renderer.compile(o, this.camera, this.scene); this.making.set(m, [...weaving]); m.addEventListener('dispose', () => { this.making.delete(m); this.ready.add(m); }); } // thrown away meanwhile, it is no longer waited for
+    return this.done(m);
+  }
+  done(m) {
+    if (this.making.get(m).some((cloth) => weaving.has(cloth)) || this.renderer.properties.get(m).currentProgram?.isReady() === false) return false;
+    this.making.delete(m); this.ready.add(m); return true;
+  }
+  /** Once everything in a group can be drawn, or everything that is on. */
+  prepare(group) {
+    const all = []; group.traverse((o) => { if (o.material) all.push(o); });
+    return new Promise((done) => { const look = () => { if (all.filter((o) => !this.made(o)).length) setTimeout(look, 15); else done(); }; look(); });
+  }
+  draw(camera = this.camera) {
+    const late = []; this.scene.traverseVisible((o) => { if (o.material && !this.made(o)) late.push(o); }); for (const o of late) o.visible = false;
+    this.renderer.render(this.scene, camera);
+    for (const o of late) o.visible = true;
+  }
 
   buildFloor() {
     // One disc that melts into the backdrop, so there is no horizon.
@@ -160,7 +205,7 @@ export class Stage {
 
   resize() {
     const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(w, h); this.soften(1);
     this.camera.aspect = w / h;
     this.frame();
     if (this.current) this.view(this.current, true);
@@ -196,41 +241,57 @@ export class Stage {
   }
 
   tick(now) {
-    const dt = Math.min(0.05, (now - this.last) / 1000);
+    const gone = now - this.last, dt = Math.min(0.05, gone / 1000);
     this.last = now;
     if (this.flight) {
       const f = this.flight, t = Math.min(1, (now - f.t0) / 900), e = 1 - (1 - t) ** 4;
       const sp = new THREE.Spherical(...['radius', 'phi', 'theta'].map((k) => f.from[k] + (f.to[k] - f.from[k]) * e));
       this.controls.target.lerpVectors(f.t1, f.t2, e);
       this.camera.position.setFromSpherical(sp).add(this.controls.target);
-      if (f.by) this.turntable.rotation.y = f.r1 + f.by * e;
+      if (f.by) { this.turntable.rotation.y = f.r1 + f.by * e; this.invalidate(); }
       if (t >= 1) this.flight = null;
       this.dirty = true;
     }
     this.controls.update();
     if (this.spin) { this.spin *= Math.exp(-0.55 * dt); if (Math.abs(this.spin) < 0.02) this.spin = 0; }
-    if (this.spin) { this.turntable.rotation.y += this.spin * dt; this.dirty = true; }
+    if (this.spin) { this.turntable.rotation.y += this.spin * dt; this.invalidate(); }
     this.onstep?.(dt);
-    if (!this.dirty) return;
+    for (const m of [...this.making.keys()]) if (this.done(m)) this.invalidate();
+    this.keepUp(gone, this.dirty); if (!this.dirty) return;
     this.dirty = false;
     this.camera.updateMatrixWorld();
     this.onframe?.(); // lays out the lines, so it has to know where the camera is now
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
   }
 
   /** A picture of the studio as it stands, on its plain backdrop. */
-  snapshot({ back, sky }) {
+  async snapshot({ back, sky }) {
+    await this.prepare(this.scene);
+    const { clientWidth: w, clientHeight: h } = this.host, c = document.createElement('canvas'), lines = this.leaders.mesh.visible;
     this.leaders.mesh.visible = false; // the lines are for the page, not the picture
-    this.renderer.render(this.scene, this.camera);
-    const c = document.createElement('canvas'), g = c.getContext('2d');
-    c.width = this.canvas.width; c.height = this.canvas.height;
-    g.fillStyle = back;
+    this.renderer.setPixelRatio(this.share < 1 ? this.sharp() : Math.max(this.sharp(), Math.min(3, Math.sqrt(8.3e6 / (w * h))))); this.draw(); // finer than the page needs, as it may be looked at closely
+    c.width = this.canvas.width; c.height = this.canvas.height; this.paint(c, { back, sky }); c.getContext('2d').drawImage(this.canvas, 0, 0);
+    this.leaders.mesh.visible = lines; this.renderer.setPixelRatio(this.sharp()); this.draw();
+    return new Promise((r) => c.toBlob(r, 'image/png'));
+  }
+  /** A small picture of the figure from one of the views, whatever the page is looking at just now. */
+  portrait(mood, view, wide = 320, tall = 400) {
+    const { clientWidth: w, clientHeight: h } = this.host, lines = this.leaders.mesh.visible, r = this.renderer, v = VIEWS[view], s = this.bodyScale, cam = new THREE.PerspectiveCamera(this.camera.fov, wide / tall, 0.05, 40), turned = this.turntable.rotation.y, high = Math.min(h, (w * tall) / wide), ratio = r.getPixelRatio();
+    const target = new THREE.Vector3(...v.target).multiplyScalar(s); cam.position.set(...v.from).normalize().multiplyScalar((v.fit * s * 0.92) / 2 / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))).add(target); cam.lookAt(target);
+    this.leaders.mesh.visible = false; this.turntable.rotation.y = v.turn || 0; r.shadowMap.needsUpdate = true; r.setViewport(0, 0, (high * wide) / tall, high); this.draw(cam);
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = wide; c.height = tall; this.paint(c, mood); g.imageSmoothingQuality = 'high';
+    g.drawImage(this.canvas, 0, this.canvas.height - high * ratio, ((high * wide) / tall) * ratio, high * ratio, 0, 0, wide, tall);
+    this.leaders.mesh.visible = lines; this.turntable.rotation.y = turned; r.shadowMap.needsUpdate = true; r.setViewport(0, 0, w, h); this.draw(); // before anyone sees
+    return c.toDataURL('image/jpeg', 0.88);
+  }
+  /** The backdrop, which on the page is painted by the page itself. */
+  paint(c, { back, sky }) {
+    const g = c.getContext('2d'); g.fillStyle = back;
     if (sky) {
       const fade = g.createLinearGradient(0, 0, 0, c.height);
       sky.forEach((s, i) => { const [colour, at] = s.split(' '); fade.addColorStop(at ? parseFloat(at) / 100 : i && 1, colour); });
       g.fillStyle = fade;
     }
-    g.fillRect(0, 0, c.width, c.height); g.drawImage(this.canvas, 0, 0);
-    return new Promise((r) => c.toBlob(r, 'image/png'));
+    g.fillRect(0, 0, c.width, c.height);
   }
 }

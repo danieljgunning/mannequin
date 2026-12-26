@@ -6,16 +6,57 @@
   <title>Mannequin: plan your look in 3D</title>
   <meta name="description" content="Shape a mannequin, dress it in cloth that moves, and design tattoos on it.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111'/%3E%3Ccircle cx='16' cy='9' r='4' fill='%23fff'/%3E%3Cpath d='M8 16h16l-4 12h-8z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Cinzel:wght@600&family=Mrs+Saint+Delafield&family=Pirata+One&family=Special+Elite&display=swap">
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Cinzel:wght@600&family=Mrs+Saint+Delafield&family=Pirata+One&family=Special+Elite&display=swap" media="print" onload="this.media='all'">
   <script type="importmap">
     { "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+      "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.min.js",
+      "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.core.js": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.core.min.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
     } }
   </script>
+  <!-- Everything the page needs, asked for at once: otherwise the browser finds out about each file only when it has read the one before. -->
+  <link rel="preload" as="fetch" href="assets/body.bin" crossorigin>
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.min.js" crossorigin>
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.core.min.js" crossorigin>
+  <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/controls/OrbitControls.js" crossorigin>
+  <link rel="modulepreload" href="js/bikini.js">
+  <link rel="modulepreload" href="js/body.js">
+  <link rel="modulepreload" href="js/boots.js">
+  <link rel="modulepreload" href="js/cloth/smooth.js">
+  <link rel="modulepreload" href="js/clothes.js">
+  <link rel="modulepreload" href="js/cords.js">
+  <link rel="modulepreload" href="js/fabric.js">
+  <link rel="modulepreload" href="js/figure.js">
+  <link rel="modulepreload" href="js/flash.js">
+  <link rel="modulepreload" href="js/hightops.js">
+  <link rel="modulepreload" href="js/hoodie.js">
+  <link rel="modulepreload" href="js/ink.js">
+  <link rel="modulepreload" href="js/kept.js">
+  <link rel="modulepreload" href="js/leaders.js">
+  <link rel="modulepreload" href="js/loafers.js">
+  <link rel="modulepreload" href="js/looks.js">
+  <link rel="modulepreload" href="js/main.js">
+  <link rel="modulepreload" href="js/mask.js">
+  <link rel="modulepreload" href="js/pace.js">
+  <link rel="modulepreload" href="js/pose.js">
+  <link rel="modulepreload" href="js/runners.js">
+  <link rel="modulepreload" href="js/shoes.js">
+  <link rel="modulepreload" href="js/shreds.js">
+  <link rel="modulepreload" href="js/sigils.js">
+  <link rel="modulepreload" href="js/skin.js">
+  <link rel="modulepreload" href="js/socks.js">
+  <link rel="modulepreload" href="js/stage.js">
+  <link rel="modulepreload" href="js/state.js">
+  <link rel="modulepreload" href="js/tailoring.js">
+  <link rel="modulepreload" href="js/tattoos.js">
+  <link rel="modulepreload" href="js/templates.js">
+  <link rel="modulepreload" href="js/ui.js">
+  <link rel="modulepreload" href="js/wash.js">
+  <link rel="modulepreload" href="js/zips.js">
   <script>
     // The live page checks for newer files each time it opens (sw.js). On this computer serve.py already sees to that.
     if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) navigator.serviceWorker?.register('sw.js').catch(() => {});
@@ -31,8 +72,10 @@
       <button type="button" role="tab" data-tab="body">Body</button>
       <button type="button" role="tab" data-tab="clothes">Clothes</button>
       <button type="button" role="tab" data-tab="tattoos">Tattoos</button>
+      <button type="button" role="tab" data-tab="looks">Looks</button>
     </nav>
     <div id="tools">
+      <button type="button" id="undo" title="Ctrl + Z" disabled>Undo</button>
       <button type="button" id="mood"></button>
       <button type="button" id="save">Save picture</button>
       <button type="button" id="reset">Start over</button>

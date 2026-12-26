@@ -4,16 +4,17 @@
 // the floor at 1152. js/shoes.js puts them on his feet.
 import * as THREE from 'three';
 import { dye } from './skin.js';
-import { along, within, teeth, slider, puller } from './zips.js';
-import { vertexNormals } from './body.js';
-import { Kit, Pair, outline, widths, material, sin, cos, abs, min, max, hypot, sqrt, exp, PI, TAU, sign, clamp, mix, step, add, sub, cross, unit } from './shoes.js';
+import { teeth, slider, puller } from './zips.js';
+import { vertexNormals } from './cloth/smooth.js';
+import { Heights, Kit, Outlines, Pair, picture, outline, widths, material, sin, cos, abs, min, max, hypot, sqrt, exp, PI, TAU, sign, clamp, mix, step, along, add, sub, cross, unit } from './shoes.js';
+import { rows as strips } from './pace.js';
 
 const SIZE = 0.000258, DEEP = 107 * SIZE; // what one step across the photo is in metres, and how thick the sole is under his foot
 const Z = (px) => (1133 - px) * SIZE - 0.051, Y = (py) => (1152 - py) * SIZE - DEEP, PX = (z) => 1133 - (z + 0.051) / SIZE, PY = (y) => 1152 - (y + DEEP) / SIZE;
 const traced = (list, soft) => along(list.map(([x, y]) => [Z(x), Y(y)]).sort((a, b) => a[0] - b[0]), soft);
 
 const OUTLINE = outline([[0.000, -0.0510], [0.024, -0.0445], [0.0365, -0.024], [0.0425, 0.008], [0.0475, 0.040], [0.0505, 0.072], [0.0520, 0.104], [0.0498, 0.133], [0.0425, 0.159], [0.0265, 0.1790], [-0.003, 0.1890], [-0.0300, 0.1805], [-0.0465, 0.156], [-0.0506, 0.122], [-0.0508, 0.078], [-0.0485, 0.040], [-0.0445, 0.004], [-0.0370, -0.024], [-0.024, -0.0445]]);
-const { long } = OUTLINE, WIDE = widths(OUTLINE), middle = (z) => { const [a, b] = WIDE(clamp(z, WIDE.heel + 0.002, WIDE.toe - 0.012)); return (a + b) / 2; };
+const { long } = OUTLINE, WIDE = widths(OUTLINE), { middle } = WIDE;
 const LEAN = along([[0.040, -0.0010], [0.080, -0.0050], [0.105, -0.0050], [0.130, -0.0020], [0.150, 0]]), spine = (z) => middle(z) + LEAN(z); // the top of the foot lies nearer the inside
 
 
@@ -81,50 +82,53 @@ const QUARTER = [[496, 800], [505, 835], [508, 862], [519, 907], [541, 968], [57
 const SEWN = [[[852, 520], [848, 545], [838, 600], [816, 680], [792, 722], [762, 768]], [[844, 520], [840, 545], [830, 600], [808, 676], [785, 717], [755, 762]], [[518, 911], [670, 853]], [[516, 904], [668, 846]], [[519, 882], [547, 880], [553, 896]], Array.from({ length: 40 }, (_, i) => { const s = sAt(1, Z(mix(600, 868, i / 39))), top = wall(s, 1); let v = 1; while (v > 0.5 && hypot(...sub(wall(s, v), top)) < 0.0028) v -= 0.005; const [, y, z] = wall(s, v); return [PX(z), PY(y)]; })]; // rows of yellow stitches
 const WIDTH = 400, HEIGHT = 246, AREA = [190, 470, 960, 590]; // the part of the photo the pictures cover
 /** Pictures that say how far each place is from the edges above, in metres, the outside over the inside. */
-function drawing() {
+function* drawing() {
   const one = new Uint16Array(WIDTH * HEIGHT * 8), two = one.slice(), half = THREE.DataUtils.toHalfFloat;
-  const near = (list, x, y) => { let best = 1e9, run = 0; for (const { P, at } of list) for (let i = 0; i + 1 < P.length; i++) { const a = P[i], ex = P[i + 1][0] - a[0], ey = P[i + 1][1] - a[1], l = ex * ex + ey * ey || 1, t = clamp(((x - a[0]) * ex + (y - a[1]) * ey) / l), d = (x - a[0] - ex * t) ** 2 + (y - a[1] - ey * t) ** 2; if (d < best) { best = d; run = at[i] + t * sqrt(l); } } return [sqrt(best), run]; };
-  const lines = (list, shut) => list.map((P) => { if (shut) P = [...P, P[0]]; const at = [0]; for (let i = 1; i < P.length; i++) at.push(at[i - 1] + hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])); return { P, at }; });
-  const sewn = lines(SEWN), zip = lines([ZIP]);
-  for (let s = 0; s < 2; s++) { const arch = s ? SPLIT : ARCH, rims = lines(arch, true), panel = [s ? REAR : PANEL];
-    for (let j = 0; j < HEIGHT; j++) for (let i = 0; i < WIDTH; i++) {
-      const x = AREA[0] + ((i + 0.5) / WIDTH) * AREA[2], y = AREA[1] + ((j + 0.5) / HEIGHT) * AREA[3], o = ((s * HEIGHT + j) * WIDTH + i) * 4, [, along_] = near(rims, x, y), [d, run] = near(sewn, x, y);
-      [within(arch, x, y), within(panel, x, y), within([QUARTER], x, y), 0].forEach((v, k) => { one[o + k] = half(v * SIZE); });
-      [d, s ? near(zip, x, y)[0] : 900, along_, run].forEach((v, k) => { two[o + k] = half(v * SIZE); });
-    } }
-  return [one, two].map((data) => { const t = new THREE.DataTexture(data, WIDTH, HEIGHT * 2, THREE.RGBAFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; });
+  const sewn = new Outlines(SEWN, true), zip = new Outlines([ZIP], true), quarter = new Outlines([QUARTER]);
+  for (let s = 0; s < 2; s++) { const arch = new Outlines(s ? SPLIT : ARCH), panel = new Outlines([s ? REAR : PANEL]);
+    const row = (j) => { for (let i = 0; i < WIDTH; i++) {
+      const x = AREA[0] + ((i + 0.5) / WIDTH) * AREA[2], y = AREA[1] + ((j + 0.5) / HEIGHT) * AREA[3], o = ((s * HEIGHT + j) * WIDTH + i) * 4;
+      one[o] = half(arch.at(x, y) * SIZE); one[o + 1] = half(panel.at(x, y) * SIZE); one[o + 2] = half(quarter.at(x, y) * SIZE);
+      sewn.at(x, y); if (s) zip.at(x, y); two[o] = half(sewn.edge * SIZE); two[o + 1] = half((s ? zip.edge : 900) * SIZE); two[o + 2] = half(arch.run * SIZE); two[o + 3] = half(sewn.run * SIZE);
+    } };
+    for (let j = 0; j < HEIGHT; j++, yield) row(j); // a row at a time, as browsers don't speed up a loop that stops half way
+  }
+  return [one, two];
 }
 let art;
 
-
 // --- Making it ------------------------------------------------------------------------------
 
-function make() {
+function* make() {
   const hide = new Kit(), flap = new Kit(), foam = new Kit(), under = new Kit(), lining = new Kit(), bound = new Kit(), lace = new Kit(), steel = new Kit(); hide.across = [];
   const N = 640, M = 84, at = (i) => ((i % N) / N) * long, P = Array.from({ length: N }, (_, i) => OUTLINE.at(at(i))), fold = (i) => min(at(i), long - at(i));
+  yield;
   // The sides, all in one piece, turned in along the top. `lay` is along, up, and where it is in the photo, and `across` which side it is on.
   const high = Array(N).fill(0), rows = [];
-  for (let j = 0; j <= M + 3; j++) rows.push(P.map((o, i) => {
+  for (let j = 0; j <= M + 3; j++, yield) rows.push(P.map((o, i) => {
     const v = min(1, j / M); let p = wall(at(i), v); if (j && j <= M) high[i] += hypot(...sub(p, wall(at(i), (j - 1) / M)));
     const turn = max(0, j - M), open = step(0, 0.004, GAP(o.z)); if (turn && open) { const front = step(0.026, 0.050, o.z), in_ = [-sign(p[0] - spine(p[2])) * front - o.nx * (1 - front), 0, -o.nz * (1 - front)]; p = add(add(p, in_, [0.0008, 0.0016, 0.0018][turn - 1] * open), [0, 1, 0], [0.0002, -0.0008, -0.0040][turn - 1] * open); }
     hide.across.push(p[0] - spine(p[2])); return hide.put(p, [fold(i), high[i], p[2], p[1]], mix(0.65, 1, step(0, 0.08, v)) * (turn > 1 ? 0.55 : 1));
   }));
+  yield;
   // Over the toe the grain is laid from above, or it draws together where the two sides meet.
   { const ref = [1, -1].map((side) => { const s = sAt(side, 0.118), p = wall(s, 1), i = Math.round(((((s % long) + long) % long) / long) * N) % N; return [fold(i) - 0.118, high[i] + abs(p[0] - spine(p[2]))]; });
     for (const row of rows) for (const k of row) { const [x, , z] = hide.pos.slice(k * 3, k * 3 + 3), b = step(0.108, 0.126, z), [c, h] = ref[x > spine(z) ? 0 : 1]; if (b) { hide.lay[k * 4] = mix(hide.lay[k * 4], z + c, b); hide.lay[k * 4 + 1] = mix(hide.lay[k * 4 + 1], h - abs(x - spine(z)), b); } } }
   hide.skin(rows, { loop: true, flip: true });
+  yield;
   // How high the shoe is above each place, for the tongue to keep under.
-  const G = 0.0015, top = new Map(), key = (x, z) => Math.round(x / G) * 1000 + Math.round(z / G);
-  for (let i = 0; i < N; i++) if (P[i].z > 0.03) for (let j = 40; j <= 100; j++) { const p = wall(at(i), j / 100), k = key(p[0], p[2]); if (!(top.get(k) >= p[1])) top.set(k, p[1]); }
-  const over = (x, z) => { let y = 0, sum = 0; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const h = top.get(key(x + a * G, z + b * G)); if (h === undefined) continue; const w = exp(-(a * a + b * b) / 3); y += h * w; sum += w; } return sum ? y / sum : 0; };
+  const top = new Heights(), over = (x, z) => top.over(x, z);
+  const over_ = (i) => { if (P[i].z > 0.03) for (let j = 40; j <= 100; j++) top.mark(wall(at(i), j / 100)); }; for (let i = 0; i < N; i++) { over_(i); if (i % 40 === 0) yield; }
 
+  yield;
   // The lining, thick and soft over the edge of the collar and thin beside the laces, then down inside.
   const rim = []; for (let i = 0; i < N; i++) if (P[i].z < 0.108) rim.push(i); const first = rim.findIndex((v, k) => k && v - rim[k - 1] > 1), order = first < 0 ? rim : [...rim.slice(first), ...rim.slice(0, first)];
-  lining.skin(Array.from({ length: 19 }, (_, j) => order.map((i) => {
+  lining.skin(yield* strips(19, (j) => order.map((i) => {
     const a = (min(j, 8) / 8) * PI, o = P[i], f = step(0.026, 0.050, o.z), thick = mix(0.0046, 0.0016, step(0.020, 0.045, o.z)), e = wall(at(i), 1), v = clamp((j - 8) / 10), q = wall(at(i), 1 - v * mix(0.8, 0.30, f), false), in_ = [-sign(e[0] - spine(e[2])) * f - o.nx * (1 - f), 0, -o.nz * (1 - f)];
     return lining.put(j <= 8 ? add(add(e, in_, (1 - cos(a)) * 0.75 * thick), [0, 1, 0], sin(a) * thick * 0.75 - 0.0004) : add(q, add([-o.nx, 0, -o.nz], [0, -1, 0], f), thick * 1.5 * mix(1, 0.8, f)), [at(i), j * 0.003, 1, 1], mix(1, 0.35, v));
   })));
 
+  yield;
   // The tongue: red in front, padded, and yellow behind.
   lining.tongue = lining.shade.length; const TT = 90, C = 36, face = [], rear = [];
   for (let j = 0; j <= TT; j++) { const t = j / TT, a = [], b = []; for (let i = 0; i <= C; i++) {
@@ -134,19 +138,23 @@ function make() {
     b.push(lining.put(add(p, up, -back - 0.0017), [x * 0.05, t * 0.23, 1, 1], 0.7));
   } face.push(a); rear.push(b); }
   flap.skin(face); lining.skin(rear, { flip: true });
+  yield;
   // Ribbed tape bound all round its edge.
   { const n = 70, low = 0.40, core = tongue(0.78, 0), line = [...Array.from({ length: n }, (_, i) => [mix(low, 1, i / n), -1]), ...Array.from({ length: 51 }, (_, i) => [1, i / 25 - 1]), ...Array.from({ length: n }, (_, i) => [mix(1, low, (i + 1) / n), 1])].map(([t, x]) => ({ p: inside(tongue(t, x), 0.0046), f: outward(...spot(t, x)) })); let run = 0;
     for (let r = 0; r < 4; r++) for (let i = 1; i + 1 < line.length; i++) line[i] = { p: line[i].p.map((v, k) => (line[i - 1].p[k] + 2 * v + line[i + 1].p[k]) / 4), f: line[i].f };
     bound.skin(line.map((o, i) => { const T = unit(sub(line[min(line.length - 1, i + 1)].p, line[max(0, i - 1)].p)), u0 = unit(cross(T, o.f)), away = sub(o.p, core), u = u0[0] * away[0] + u0[1] * away[1] + u0[2] * away[2] < 0 ? u0.map((v) => -v) : u0; if (i) run += hypot(...sub(o.p, line[i - 1].p)); return Array.from({ length: 13 }, (_, j) => { const a = (j / 12) * TAU, c = cos(a), s = sin(a); return bound.put(add(add(o.p, u, -0.0026 + 0.0046 * sign(c) * abs(c) ** 0.7), o.f, 0.0036 * sign(s) * abs(s) ** 0.7), [run, a * 0.004, 1, 1], 1); }); })); }
+  yield;
   // The wide elastic loop over the top, sewn down in front and behind.
   { const on = (t, off) => { const l = clamp(t), p = sheet(l, 0); return { p: add(p, outward(l, 0), off), n: outward(l, 0) }; }, path = [];
     for (let i = 0; i <= 10; i++) { const t = mix(0.892, 0.985, i / 10); path.push(on(t, plump(t, 0)[0] + (i ? 0.0012 : 0.0002))); }
     const a = path.at(-1), b = on(0.985, -0.0052), rise = TONGUE.getTangentAt(1).toArray(); for (let i = 1; i < 10; i++) { const q = (i / 10) * PI, m = a.p.map((v, k) => (v + b.p[k]) / 2), r = a.p.map((v, k) => v - m[k]); path.push({ p: add(add(m, r, cos(q)), rise, 0.0078 * sin(q)), n: unit(add(unit(r).map((v) => v * cos(q)), rise, sin(q))) }); }
     for (let i = 0; i <= 10; i++) { const t = mix(0.985, 0.86, i / 10), o = on(t, -plump(t, 0)[1] - 0.0014 - 0.0022 * sin((i / 10) * PI)); path.push({ p: o.p, n: o.n.map((v) => -v) }); }
     bound.strip(path, 0.0400, 0.0013); for (let k = bound.lay.length / 4 - path.length * 11; k < bound.lay.length / 4; k++) bound.lay[k * 4 + 2] = 0; }
+  yield;
   // The little loop half way up that keeps it from slipping.
   { const f = (t) => { const p = sheet(t, 0), n = outward(t, 0); return { p: add(p, n, plump(t, 0)[0] + 0.0014 + 0.0030 * sin(clamp((t - 0.385) / 0.075) * PI)), n }; }; const o = flap.shade.length; flap.strip(Array.from({ length: 13 }, (_, i) => f(mix(0.385, 0.460, i / 12))), 0.0072, 0.0010); for (let k = o; k < flap.shade.length; k++) flap.lay.splice(k * 4 + 2, 2, 0, 0); }
 
+  yield;
   // The laces: flat cotton, up through the leather at each hole, over its edge and across the tongue, then in under the other side.
   const eyes = [1, -1].map((side) => EYES.map(([x, y]) => place(side, x, y))), lips = [1, -1].map((side) => LIPS.map(([x]) => { const s = sAt(side, Z(x)), p = wall(s, 1); return { p, n: facing(s, 0.97) }; }));
   const net = []; for (let i = 0; i <= 90; i++) for (let j = -24; j <= 24; j++) { const l = mix(0.03, 0.75, i / 90), w = j / 24; net.push([l, w, sheet(l, w)]); }
@@ -161,21 +169,23 @@ function make() {
   for (let i = 0; i < 6; i++) { strand(0, i + (i ? 0 : 1), min(6, i + 1 + (i ? 0 : 1)), 0.0002); strand(1, i + (i ? 0 : 1), min(6, i + 1 + (i ? 0 : 1)), 0.0020); }
   strand(0, 6, 6, 0.0006); strand(1, 6, 6, 0.0024);
 
+  yield;
   // The zip up the inside, and its slider at the top with the puller hanging.
   { const n = 60, path = Array.from({ length: n + 1 }, (_, i) => { const y = mix(514, 1012, i / n), q = place(-1, zipAt(y), y); return { p: add(q.p, q.n, 0.0002), n: q.n }; }); teeth(steel, path, { pitch: 0.0023, reach: 0.0052 });
     const a = path[2], t = unit(sub(path[0].p, path[4].p)), s = { p: add(a.p, a.n, 0.0010), n: a.n }; slider(steel, s, t, 1.15); const hold = add(add(s.p, a.n, 0.0036), t, 0.0004), h = place(-1, zipAt(560) + 28, 612), end = add(h.p, h.n, 0.0030); puller(steel, hold, add(hold, unit(sub(end, hold)), 0.0225), a.n, 1.25); }
 
-  underneath(foam, under);
-  leaf = { from: lining.tongue, wide: C + 1, tall: TT + 1 };
-  return { hide, flap, foam, under, lining, bound, lace, steel };
+  yield* underneath(foam, under); const pics = yield* drawing();
+  const leaf = { from: lining.tongue, wide: C + 1, tall: TT + 1 };
+  return { hide, flap, foam, under, lining, bound, lace, steel, also: { pics, leaf } };
 }
 
 const LINE = traced([[140, 1008], [152, 1016], [180, 1032], [230, 1055], [300, 1080], [400, 1103], [500, 1111], [650, 1107], [800, 1095], [1000, 1083], [1145, 1072]]); // the groove between its two bands
 const LOW = traced([[140, 1064], [152, 1072], [175, 1085], [200, 1098], [250, 1118], [300, 1133], [350, 1143], [400, 1149], [450, 1152], [1085, 1152], [1120, 1146], [1145, 1132]]); // and where it leaves the floor
 /** The sole: a deep band that wraps up over the toe, a groove, and another under it. */
-function underneath(foam, under) {
+function* underneath(foam, under) {
   const Q = Array.from({ length: 420 }, (_, i) => { const s = (i / 420) * long; return { s, ...OUTLINE.at(s) }; }), fold = (o) => min(o.s, long - o.s);
   const out = (o) => 0.0048 + 0.0044 * step(0.140, 0.186, o.z) - 0.0020 * step(-0.030, -0.050, o.z), put = (kit, o, O, y, lay, light) => kit.put([o.x + o.nx * O, y, o.z + o.nz * O], lay, light), zz = (o, more = 0) => o.z + o.nz * (out(o) + more), rows = [];
+  yield;
   // From inside the leather, over a soft lip and down, swelling a little, to the groove.
   for (const [O, dy, light] of [[-0.0045, -0.0010, 0.45], [-0.0012, 0.0002, 0.6]]) rows.push(Q.map((o) => put(foam, o, O, SEAT(o.z) + dy, [fold(o), -0.01, 1, 1], light)));
   const F = 26; for (let j = 0; j <= F; j++) rows.push(Q.map((o) => { const f = j / F, y1 = SEAT(o.z) + 0.0010, y2 = LINE(zz(o, 0.002)), r = 1 - (1 - min(1, f / 0.16)) ** 2, O = mix(out(o) * 0.42, out(o), sqrt(r)) + 0.0026 * f + 0.0010 * sin(PI * f) - 0.0022 * step(0.90, 1, f), y = mix(y1, y2, f); return put(foam, o, O, y, [fold(o), y1 - y, 0, o.z], (f > 0.93 ? 0.5 : 1) * mix(0.8, 1, r)); }));
@@ -183,6 +193,7 @@ function underneath(foam, under) {
   const G = 20; for (let j = 0; j <= G; j++) rows.push(Q.map((o) => { const f = j / G, y1 = LINE(zz(o, 0.002)) - 0.0010, y2 = LOW(zz(o, 0.002)) + 0.0010, O = out(o) + 0.0004 + 0.0032 * sin(PI * (0.14 + 0.72 * f)) ** 0.6 - 0.0014 * f - 0.0030 * step(0.80, 1, f); return put(foam, o, O, mix(y1, y2, f), [fold(o), 0.05, 1, 1], j < 1 ? 0.45 : mix(1, 0.75, f)); }));
   foam.skin(rows, { loop: true });
   const row = Q.map((o) => put(under, o, out(o) - 0.0002, LOW(zz(o, 0.002)) + 0.0012, [o.x, o.z, 1, 1], 0.6)), base = Q.map((o) => put(under, o, out(o) - 0.0020, LOW(zz(o, 0.002)), [o.x, o.z, 1, 1], 0.4)); under.skin([row, base], { loop: true });
+  yield;
   // Closed off from side to side.
   const right = [], left = []; Q.forEach((o, i) => (o.x > middle(o.z) ? right : left).push(i)); right.sort((a, b) => Q[a].z - Q[b].z); const get = (k) => under.pos.slice(k * 3, k * 3 + 3), mate = (i) => left.reduce((b, k) => (abs(Q[k].z - Q[i].z) < abs(Q[b].z - Q[i].z) ? k : b), left[0]);
   under.skin(right.filter((_, k) => k % 3 === 0).map((i) => { const a = get(base[i]), b = get(base[mate(i)]); return Array.from({ length: 9 }, (_, q) => { const p = a.map((v, k) => mix(v, b[k], q / 8)); return under.put(p, [p[0], p[2], 1, 1], 0.32); }); }));
@@ -231,7 +242,7 @@ const FLAP = `float dash(float t) { return smoothstep(.43, .36, abs(fract(t / .0
 const leather = () => {
   const mat = material({ relief: HIDE, rub: 0, roughness: 0.44, specularIntensity: 0.55 }), base = mat.onBeforeCompile;
   mat.onBeforeCompile = (s) => {
-    base(s); const [a, b] = (art ||= drawing()); Object.assign(s.uniforms, { uOne: { value: a }, uTwo: { value: b } });
+    base(s); const [a, b] = art; Object.assign(s.uniforms, { uOne: { value: a }, uTwo: { value: b } });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aAcross; varying float vAcross;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAcross = aAcross;');
     s.fragmentShader = s.fragmentShader.replace('diffuseColor.rgb *= 1. - .62', `${PAINT}\ndiffuseColor.rgb *= 1. - .62`);
   };
@@ -259,9 +270,9 @@ const pushed = (() => {
 
 export class HighTops extends Pair {
   /** The colour chosen is the leather, on the sides and the tongue alike. The rest stays yellow. */
-  constructor(figure) { super(figure, { make, made: MADE, deep: DEEP, ball: 0.088, inside: () => 0.040, tint: (m, c) => { dye(m, c, 0.3); dye(this.parts[1].mesh.material, c, 0.3); } }); this.tucked = false; }
+  constructor(figure) { super(figure, { name: 'hightops', make, use: ({ pics, leaf: l }) => { art = pics.map((d) => picture(d, WIDTH, HEIGHT * 2)); leaf = l; }, made: MADE, deep: DEEP, ball: 0.088, inside: () => 0.040, tint: (m, c) => { dye(m, c, 0.3); dye(this.parts[1].mesh.material, c, 0.3); } }); this.tucked = false; }
 
-  build() { super.build(); this.plain = this.parts.map(({ own, nor }) => ({ own, nor })); this.stand(); }
+  *build() { yield* super.build(); this.plain = this.parts.map(({ own, nor }) => ({ own, nor })); this.stand(); }
   /** With skinny jeans the tongue stands in front of the denim, and the rest of the leg falls over the shoe. */
   tuck(on) { if (on === this.tucked) return; this.tucked = on; if (this.parts.length) { this.stand(); this.fit(); this.figure.redraw(); } }
   stand() {

@@ -2,18 +2,15 @@
 // slot that shows the penny, a tongue standing up behind it, a low collar, and a thick lugged sole with a block heel.
 // js/shoes.js puts them on her feet.
 import * as THREE from 'three';
-import { Kit, Pair, outline, widths, sole, material, sin, cos, abs, min, max, sqrt, exp, PI, TAU, clamp, mix, step, add, sub, cross, unit } from './shoes.js';
+import { Kit, Pair, outline, sole, material, sin, cos, abs, min, max, sqrt, exp, PI, TAU, clamp, mix, step, along, add, sub, cross, unit } from './shoes.js';
 
 const DEEP = 0.0320; // how thick the sole is
 const OUTLINE = outline([[0.000, -0.0485], [0.024, -0.043], [0.034, -0.022], [0.036, 0.008], [0.039, 0.040], [0.045, 0.072], [0.0505, 0.104], [0.0505, 0.136], [0.042, 0.168], [0.020, 0.193], [-0.012, 0.1975], [-0.038, 0.182], [-0.0505, 0.150], [-0.0505, 0.110], [-0.046, 0.072], [-0.041, 0.036], [-0.040, 0.004], [-0.036, -0.022], [-0.024, -0.043]]);
-const WIDE = widths(OUTLINE);
 const spring = (z) => 0.006 * clamp((z - 0.110) / 0.084) ** 2; // the toe is turned up a little
-/** A value that changes smoothly along the shoe, from its size at a few places. */
-const along = (list) => { const at = (z) => { let i = 0; while (i < list.length - 2 && z > list[i + 1][0]) i++; const [a, p] = list[i], [b, q] = list[i + 1]; return mix(p, q, clamp((z - a) / (b - a))); }; return (z) => { let sum = 0; for (let k = -4; k <= 4; k++) sum += at(z + k * 0.0032); return sum / 9; }; };
 const BACK = 0.064; // where the opening ends and the front begins
 // The top edge of the sides: how high it is, and how far in from the outline, outside and inside.
-const HIGH = along([[-0.050, 0.0640], [-0.036, 0.0600], [-0.010, 0.0505], [0.030, 0.0455], [0.055, 0.0495], [0.072, 0.0500], [0.100, 0.0400], [0.140, 0.0312], [0.170, 0.0290], [0.194, 0.0285]]);
-const OUT = along([[-0.050, 0.0035], [-0.010, 0.0045], [0.030, 0.0060], [0.060, 0.0085], [0.080, 0.0115], [0.110, 0.0135], [0.150, 0.0145], [0.194, 0.0150]]), IN = along([[-0.050, 0.0035], [-0.010, 0.0010], [0.040, 0.0020], [0.060, 0.0075], [0.080, 0.0115], [0.110, 0.0135], [0.150, 0.0145], [0.194, 0.0150]]);
+const HIGH = along([[-0.050, 0.0640], [-0.036, 0.0600], [-0.010, 0.0505], [0.030, 0.0455], [0.055, 0.0495], [0.072, 0.0500], [0.100, 0.0400], [0.140, 0.0312], [0.170, 0.0290], [0.194, 0.0285]], 0.0032);
+const OUT = along([[-0.050, 0.0035], [-0.010, 0.0045], [0.030, 0.0060], [0.060, 0.0085], [0.080, 0.0115], [0.110, 0.0135], [0.150, 0.0145], [0.194, 0.0150]], 0.0032), IN = along([[-0.050, 0.0035], [-0.010, 0.0010], [0.040, 0.0020], [0.060, 0.0075], [0.080, 0.0115], [0.110, 0.0135], [0.150, 0.0145], [0.194, 0.0150]], 0.0032);
 /** The leather is gathered into the seam round the toe, one pucker to a stitch. */
 const PUCKER = 0.0052, pucker = (s) => abs(sin(PI * s / PUCKER));
 /** The side of the shoe, `s` along the outline and `v` up from the sole. */
@@ -30,7 +27,7 @@ const EDGE = (() => {
   return Object.assign((z) => sides.map((L) => find(L, z)), { toe: P[toe][2], tip: P[toe] });
 })();
 const TONGUE = 0.0505; // where the tongue ends
-const SPINE = along([[0.040, 0.1040], [0.047, 0.0925], [0.054, 0.0820], [0.062, 0.0740], [0.075, 0.0645], [0.090, 0.0555], [0.110, 0.0465], [0.130, 0.0392], [0.150, 0.0338], [0.170, 0.0302], [0.200, 0.0280]]);
+const SPINE = along([[0.040, 0.1040], [0.047, 0.0925], [0.054, 0.0820], [0.062, 0.0740], [0.075, 0.0645], [0.090, 0.0555], [0.110, 0.0465], [0.130, 0.0392], [0.150, 0.0338], [0.170, 0.0302], [0.200, 0.0280]], 0.0032);
 /** The top of the shoe between the seams, `x` from -1 to 1 across, running on into the tongue. */
 function top(z, x) {
   const [o, i] = EDGE(max(z, BACK)), t = step(BACK + 0.012, BACK - 0.006, z), y = SPINE(z), end = clamp((z - TONGUE) / 0.0055), r = max(0, 1 - (1 - end) ** 2.8) ** 0.4;
@@ -65,16 +62,19 @@ function saddle(kit, copper) {
   copper.skin([disc(0.0088, -0.0006), disc(0.0088, 0.0004), disc(0.0080, 0.0005), disc(0.0076, 0.0001), disc(0.0001, 0.0001)], { loop: true });
 }
 
-function make() {
+function* make() {
   const hide = new Kit(), strap = new Kit(), rubber = new Kit(), copper = new Kit(), { long } = OUTLINE;
   sole(rubber, OUTLINE, { rows: [[-0.0160, -0.0030, 0.35], [-0.0020, -0.0030, 0.4], [0.0020, -0.0030, 0.6], [0.0050, -0.0032, 1], [0.0066, -0.0046, 1], [0.0064, -0.0064, 0.9], [0.0052, -0.0074, 0.6], [0.0052, -0.0084, 0.6], [0.0062, -0.0096, 0.95], [0.0066, -0.0120, 1], [0.0068, -0.0165, 1], [0.0068, -0.0212, 1], [0.0068, -0.0226, 1], [0.0064, -0.0282, 0.95], [0.0052, -0.0306, 0.9], [0.0026, -DEEP, 0.7], [-0.0110, -DEEP, 0.4], [-0.0135, -DEEP + 0.0020, 0.35], [-0.0150, -DEEP + 0.0090, 0.3], [-0.0260, -DEEP + 0.0095, 0.3]], lugs: 27, cut: [12, 17], top: -0.0224, deep: -0.0040, arch: [-0.006, -0.001, 0.042, 0.060, 0.0135], spring });
-  const N = 660, M = 26, at = (i) => (i / N) * long, open = (s) => step(0.070, 0.056, OUTLINE.at(s).z);
+  const N = 660, M = 26, at = (i) => (i / N) * long;
+  yield;
   // The sides, all in one piece.
-  const n = (s, v) => normal((a, b) => wall(a, clamp(b)), s, clamp(v, 0.004, 0.996), 2e-3), skin = Array.from({ length: M + 1 }, (_, j) => Array.from({ length: N }, (_, i) => { const s = at(i), v = j / M, p = wall(s, v), strapped = step(0.060, 0.066, p[2]) * step(0.104, 0.098, p[2]) * step(0.30, 0.36, v); return hide.put(p, [s, v * 0.055, 1, 1], mix(0.6, 1, step(0, 0.16, v)) * (1 - 0.4 * strapped)); }));
+  const skin = Array.from({ length: M + 1 }, (_, j) => Array.from({ length: N }, (_, i) => { const s = at(i), v = j / M, p = wall(s, v), strapped = step(0.060, 0.066, p[2]) * step(0.104, 0.098, p[2]) * step(0.30, 0.36, v); return hide.put(p, [s, v * 0.055, 1, 1], mix(0.6, 1, step(0, 0.16, v)) * (1 - 0.4 * strapped)); }));
   hide.skin(skin, { loop: true, flip: true });
+  yield;
   // The lining behind the opening.
   const back = []; for (let i = 0; i < N; i++) if (OUTLINE.at(at(i)).z < 0.074) back.push(i); const first = back.findIndex((v, k) => k && v - back[k - 1] > 1), order = first < 0 ? back : [...back.slice(first), ...back.slice(0, first)];
   hide.skin(Array.from({ length: 13 }, (_, j) => order.map((i) => { const s = at(i), v = j / 12, o = OUTLINE.at(s), p = wall(s, v); return hide.put([p[0] - o.nx * 0.0024, p[1], p[2] - o.nz * 0.0024], [s, v * 0.05, 2, 2], mix(0.3, 0.9, v)); })));
+  yield;
   // The top and the tongue, thick at its edge.
   const rows = 84, cross_ = 44, A = [], B = [];
   for (let j = 0; j <= rows; j++) {
@@ -87,13 +87,16 @@ function make() {
     A.push(a); B.push(b);
   }
   hide.skin(A); hide.skin(B.slice(B.findIndex((b, j) => b[cross_ >> 1] !== A[j][cross_ >> 1]) - 1), { flip: true }); // only the tongue has two sides
+  yield;
   // The raised seam round the toe, and the bound edge of the opening.
   const run = (keep, off) => { const list = []; for (let i = 0; i < N; i++) { const s = (i / N) * long, z = OUTLINE.at(s).z; if (keep(z)) list.push([i, s]); } const gap = list.findIndex(([i], k) => k && i - list[k - 1][0] > 1), sorted = gap < 0 ? list : [...list.slice(gap), ...list.slice(0, gap)]; return sorted.map(([, s]) => { const p = wall(s, 1), o = OUTLINE.at(s), f = step(0.050, 0.090, o.z); return { s, p: add(p, [0, 1, 0], off), n: unit([o.nx * mix(0.15, 0.42, f), 1, o.nz * mix(0.15, 0.42, f)]) }; }); };
   const seam = run((z) => z > 0.088, -0.0006); seam.forEach((q) => { q.p = add(q.p, q.n, 0.0011 * pucker(q.s)); });
   hide.strip(seam, 0.0060, 0.0030, { ends: 0.4, shade: (t) => mix(0.30, 1, pucker(seam[Math.round(t * (seam.length - 1))].s) ** 0.7) });
+  yield;
   // The stitched welt, all the way round between the leather and the sole.
   rubber.strip(Array.from({ length: 601 }, (_, i) => { const s = (i / 600) * long, o = OUTLINE.at(s); return { s, p: [o.x + o.nx * 0.0034, -0.0034 + spring(o.z) + 0.0005 * abs(sin(PI * s / 0.0037)), o.z + o.nz * 0.0034], n: [o.nx * 0.35, 0.94, o.nz * 0.35] }; }), 0.0052, 0.0020, { shade: (t) => mix(0.45, 1, abs(sin(PI * t * long / 0.0037)) ** 0.6) });
   hide.strip(run((z) => z < 0.074, -0.0010), 0.0042, 0.0022);
+  yield;
   // The seams at each side of the heel, and the one up the back.
   for (const [from, to, thick] of [[0.070, 0.058, 0.0009], [long - 0.070, long - 0.058, 0.0009], [0, 0, 0.0012]]) hide.strip(Array.from({ length: 24 }, (_, i) => { const v = mix(0.02, 0.985, i / 23), s = mix(from, to, v), o = OUTLINE.at(s); return { p: wall(s, v), n: [o.nx, 0, o.nz] }; }), 0.0050, thick);
   saddle(strap, copper);
@@ -110,7 +113,7 @@ const MADE = {
 };
 
 export class Loafers extends Pair {
-  constructor(figure) { super(figure, { make, made: MADE, deep: DEEP, ball: 0.088 }); }
+  constructor(figure) { super(figure, { name: 'loafers', make, made: MADE, deep: DEEP, ball: 0.088 }); }
   /** Patent is dyed deeper than cloth, as its shine is what shows its shape. */
-  wear(color) { super.wear(color); if (this.on) for (const p of this.parts.slice(0, 2)) { const c = p.mesh.material.color.set(color); c.setRGB(...c.toArray().map((v) => max(v, 0.007))); } }
+  paint(color) { super.paint(color); for (const p of this.parts.slice(0, 2)) { const c = p.mesh.material.color.set(color); c.setRGB(...c.toArray().map((v) => max(v, 0.007))); } }
 }

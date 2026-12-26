@@ -5,9 +5,9 @@ import * as THREE from 'three';
 import { ACROSS, fabric } from './fabric.js';
 import { Surface, Trim, along, gloom } from './cords.js';
 import { dye } from './skin.js';
-import { vertexNormals } from './body.js';
+import { vertexNormals } from './cloth/smooth.js';
 
-const THICK = 0.0013, CORD = 0.0019, HEM = 0.0052;
+const THICK = 0.0013, CORD = 0.0019;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const ramp = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const mix = (a, b, t) => a + (b - a) * t;
