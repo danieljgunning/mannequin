@@ -337,6 +337,24 @@ MAKE.sprayedhood = { ...MAKE.hood, tone: AIR, tint: .20, sizes: lie, cut: HOOD.r
 
 // Trousers that are all in their recipe.
 const LEG = `vec2((r.x > 0. ? -1. : 1.) * (l.y > 0. ? 1. : -1.) * (l.x - .5 * l.w), r.y)`; // where a thread is: across and up
+// Her silk dress: satin, which throws back the light in broad soft bands, and little sewing to be seen. A seam runs from the point of the V out and down
+// under the bust to the sides, and on behind down to the small of the back, with a dart to each cup. The edges are rolled.
+const SLIP = `
+  uniform vec4 uSlip; // the height of the V, of the seam at the sides and behind, and of the top of the bust seam
+  float cut(vec3 r, vec4 i, vec4 l, float w) {
+    float s = l.x, down = i.z, low = i.w, h = 0., t = abs(s) / max(l.w, .05), side = l.w - abs(s); bool front = l.y > 0.; float which = front ? 0. : 31.;
+    float under = front ? mix(uSlip.x - .005, uSlip.y, 1. - pow(1. - t, 1.25)) : mix(uSlip.z, uSlip.y, smoothstep(0., 1., t)), below = under - r.y;
+    h += .9 * seam(below * .88, s, w, 1.) + .0007 * exp(-pow((below + .004) / .0035, 2.));
+    h += .8 * seam(abs(s) - .074 - .10 * below, r.y, w, front ? over(-below, w) * smoothstep(-.050, -.036, below) : 0.);
+    h += .7 * seam(l.y, r.y, w, step(side, .06)); gSeam *= .75;
+    h += .0008 * bump(down - .0022, .0026) + .5 * seam(down - .0052, s, w, 1.) + .0006 * bump(low - .0020, .0024) + .4 * seam(low - .0046, s, w, 1.);
+    // Drawn a little from the darts and the side seams, and hanging in long soft folds.
+    h += .0012 * mist(vec2(s * 60. + which, 4. + r.y * 14.)) * exp(-abs(below) / .022) + .0010 * mist(vec2(r.y * 48., which)) * exp(-side / .030);
+    h += (.0085 * mist(vec2(s * 19. + which + .5 * mist(vec2(r.y * 3., which)), r.y * .8)) + .0014 * mist(vec2(s * 52. + which, r.y * 1.6))) * smoothstep(.12, .60, below);
+    return h;
+  }`;
+MAKE.slip = { cut: SLIP, yarn: 'silk', deep: .00003, loose: .0005, uneven: .04, tint: .10, thread: ROUND, satin: true, light: { roughness: 0.40, metalness: 0.30, anisotropy: 0.75, ior: 1.75, specularIntensity: 1, sheen: 0.4, sheenRoughness: 0.35 }, sizes: ({ vee, side, back, waist }) => ({ uSlip: { value: new THREE.Vector4(vee, vee - 0.105, waist - 0.03, 0) } }) };
+
 const sewn = ({ sew, tone }) => ({ cut: trousers(sew), yarn: 'denim', deep: .00020, loose: .0012, uneven: .18, tint: 0, light: { roughness: 0.88, sheenRoughness: 0.8, specularIntensity: 0.18 }, thread: LEG, tone: denim(tone) });
 for (const id in RECIPES) if (RECIPES[id].sew) MAKE[id] = sewn(RECIPES[id]);
 
@@ -397,6 +415,9 @@ export function clothMaterial({ id, marks }) {
         diffuseColor.rgb = gl_FrontFacing ? base : diffuseColor.rgb * .6;`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${make.gloss || ''}${make.tone === DYE ? 'if (gl_FrontFacing) { metalnessFactor = .9 * clamp(gMetal, 0., 1.); roughnessFactor = mix(roughnessFactor, .42, gMetal); }' : ''}${make.yarn === 'denim' || make.yarn === 'worn' ? 'if (gl_FrontFacing) { metalnessFactor = .85 * gMetal; roughnessFactor = mix(mix(roughnessFactor, .55, gHide), .36, gMetal); }' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nif (gl_FrontFacing) ${bend}`);
+    // Satin throws the light back stretched out along its threads, which run slanting down a dress on the bias.
+    if (make.satin) s.fragmentShader = s.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+{ vec3 up = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz), T = up - normal * dot(up, normal) + .22 * cross(normal, up); if (dot(T, T) > 1e-6) { material.anisotropyT = normalize(T); material.anisotropyB = normalize(cross(normal, material.anisotropyT)); } }`);
   };
   return m;
 }

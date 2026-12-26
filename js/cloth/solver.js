@@ -14,6 +14,7 @@ export const FABRICS = {
   cotton: { stretch: 9e-8, shear: 1.4e-6, bend: 2.6e-6, drag: 0.75, grip: 0.42, weight: 1 }, // light, plainly woven
   denim: { stretch: 6e-8, shear: 1.1e-6, bend: 1.4e-5, drag: 0.45, grip: 0.5, weight: 1 }, // thick, and holds a fold
   crepe: { stretch: 9e-8, shear: 2.4e-6, bend: 3.5e-7, drag: 0.8, grip: 0.36, weight: 1 }, // soft and full of drape
+  silk: { stretch: 7e-8, shear: 3.5e-6, bend: 2.2e-7, drag: 0.8, grip: 0.22, weight: 1 }, // heavy satin on the bias: it slides over her, and falls in long soft folds
   fleece: { stretch: 1.2e-7, shear: 2.2e-6, bend: 5.5e-6, drag: 0.4, grip: 0.5, weight: 1 }, // thick sweatshirt cloth, in soft round folds
   rib: { stretch: 6e-7, shear: 3e-6, bend: 1.6e-6, drag: 0.3, grip: 0.6, weight: 0.6 }, // stretchy, and close to the skin
 };

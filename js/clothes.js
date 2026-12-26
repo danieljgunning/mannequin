@@ -15,6 +15,7 @@ import { TANKS } from './tank.js';
 import { SHIRTS } from './shirt-ways.js';
 import { Shirting } from './shirt.js';
 import { WAYS } from './cap.js';
+import { Straps } from './slip.js';
 import { Cutoffs } from './cutoffs.js';
 
 // What can be worn, and whose it is. The bikini is drawn by bikini.js; the rest is simulated cloth, where
@@ -29,6 +30,7 @@ export const CATALOG = {
   tank: { name: 'Tank top', his: false, top: true, color: TANKS.Plum.color, ways: TANKS, cloth: true, layer: 0.5, length: 0.60, fit: 0.10, thick: 0.0012, fabric: 'rib', ease: 3 }, // over a waistband, under a hoodie. The drawing on it is by bleach.js
   tube: { name: 'Boob tube', his: false, top: true, color: '#7db4dc', cloth: true, layer: 0, length: 0.35, fit: 0.20, thick: 0.0014, fabric: 'rib' },
   skirt: { name: 'Skirt', his: false, color: '#7db4dc', legs: true, cloth: true, layer: 0, length: 0.30, fit: 0.50, thick: 0.0012, fabric: 'crepe' },
+  slip: { name: 'Silk dress', his: false, top: true, legs: true, color: '#141414', feet: true, cloth: true, layer: 0, length: 0.80, fit: 0.25, thick: 0.0009, fabric: 'silk', ease: 5 }, // its straps are by slip.js
   denims: RECIPES.denims.item,
   shreds: RECIPES.shreds.item,
   cutoffs: RECIPES.cutoffs.item,
@@ -156,6 +158,7 @@ export class Wardrobe {
       if (this.worn[slot]) this.paint(slot);
     }
     const { cord } = this.worn.shorts || {}; if (cord) cord.mesh.visible = cord.shadow.visible = !this.hooded; // or its ends come through
+    this.worn.slip?.more.hide(this.hooded);
     if (!this.coming() || this.leaving.some((w) => CLOTH.every((k) => !clothes[k] || CATALOG[k].his !== CATALOG[w.mesh.userData.slot].his))) this.clear(); // hers don't stay on him
     this.stage.invalidate();
   }
@@ -209,9 +212,9 @@ export class Wardrobe {
     mesh.customDepthMaterial = tuckedDepth(); mesh.customDepthMaterial.side = THREE.DoubleSide;
     if (old) this.bin(old, true);
     this.group.add(mesh);
-    this.worn[m.id] = { mesh, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g) : null, more: CATALOG[m.id].hood ? new Fittings(this.figure, m, g) : CATALOG[m.id].opens ? new Shirting(m, g) : CATALOG[m.id].torn ? new Shreds(m, g) : CATALOG[m.id].studded ? new Cutoffs(m, g, mesh.material) : null };
+    this.worn[m.id] = { mesh, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g) : null, more: CATALOG[m.id].hood ? new Fittings(this.figure, m, g) : CATALOG[m.id].opens ? new Shirting(m, g) : CATALOG[m.id].torn ? new Shreds(m, g) : CATALOG[m.id].studded ? new Cutoffs(m, g, mesh.material) : m.marks.slip ? new Straps(this.figure, m, g) : null };
     const { cord } = this.worn[m.id]; if (cord) mesh.add(cord.shadow, cord.mesh); const { more } = this.worn[m.id]; if (more) mesh.add(...more.meshes);
-    if (cord) cord.mesh.visible = cord.shadow.visible = !this.hooded;
+    if (cord) cord.mesh.visible = cord.shadow.visible = !this.hooded; if (m.id === 'slip') more.hide(this.hooded);
     this.move(m); this.paint(m.id);
     if (this.leaving.length && !this.coming()) this.stage.prepare(this.group).then(() => { if (!this.coming()) this.clear(); });
     this.still = false;

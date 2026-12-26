@@ -160,7 +160,7 @@ const handlers = {
     g.setFabric(fabric); g.key = key; g.mark = mark; g.cutFor = shape(); g.unkept = !before; spare = [];
     const net = (g.net = new Smoother(mesh.index, g.n)), info = new Float32Array(g.n * 4); g.ease = ease; g.thick = thick;
     world.garments.set(id, g);
-    world.forget(); world.wakeAll(); if (!mark || !(await hangAsBefore())) { g.cover = coverage(mesh); if (mesh.feet) stepIn(); }
+    world.forget(); world.wakeAll(); if (!mark || !(await hangAsBefore())) { g.cover = coverage(mesh); if (mesh.feet && !mesh.open) stepIn(); }
     const { index, position, edge, head, tail, lay, round, marks } = mesh;
     for (let i = 0; i < g.n; i++) info.set([round ? round[i * 2] : edge[i], round ? round[i * 2 + 1] : 0, head[i], tail[i]], i * 4);
     const whole = (a, size) => net.run(a, new Float32Array(net.count * size), size), look = { index: net.index, aRest: whole(position, 3), aLay: whole(lay, 4), aInfo: whole(info, 4), ...drawn(g) };

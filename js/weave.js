@@ -61,7 +61,13 @@ const worn = (ends, picks) => {
     const bead = Math.sin(Math.PI * (k + fy) / 3); return [clamp((0.30 + 0.70 * bead) * crown * (0.7 + 0.5 * a)), clamp(0.10 + 1.05 * a * crown * (0.35 + 0.65 * bead) + 0.42 * (b - 0.5)), clamp(1 - 1.6 * crown), slow];
   };
 };
-const KINDS = { worn: worn(184, 224), plain: twill(104, 88, 1, 0.3), swim: knit(56, 72), denim: slubby(208, 168), crepe: crepe(112, 104), fleece: knit(40, 50) };
+/** Silk satin: fine smooth threads that each pass over four others and under one, so that hardly anything but long threads side by side is seen. */
+const satin = (ends, picks) => (u, v) => {
+  const x = u * ends, y = v * picks, i = Math.floor(x), j = Math.floor(y), fx = fr(x), fy = fr(y), k = (((j - i * 2) % 5) + 5) % 5, crown = 1 - (2 * fx - 1) ** 2, yarn = 0.6 * rnd(i % ends, 3) + 0.4 * noise(u, v, ends, 5, 6);
+  if (k === 4) return [0.22 + 0.25 * (1 - (2 * fy - 1) ** 2), 0.42, 0.5, uneven(u, v)];
+  return [clamp((0.45 + 0.45 * Math.sin(Math.PI * (k + fy) / 4)) * (0.55 + 0.45 * crown) + 0.12 * (yarn - 0.5)), clamp(0.5 + 0.5 * (yarn - 0.5)), 0, uneven(u, v)];
+};
+const KINDS = { silk: satin(120, 120), worn: worn(184, 224), plain: twill(104, 88, 1, 0.3), swim: knit(56, 72), denim: slubby(208, 168), crepe: crepe(112, 104), fleece: knit(40, 50) };
 const SIZE = { worn: 1024, denim: 1024 };
 /** One of them, ready to be made into a texture. */
 export function weave(kind) {

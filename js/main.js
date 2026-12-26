@@ -125,11 +125,12 @@ function dress() {
 /** Whether two pieces can't be worn together. */
 const clash = (a, b) => a !== b && Boolean((CATALOG[a].shoe && CATALOG[b].shoe) || (CATALOG[a].legs && CATALOG[b].legs) || (CATALOG[a].top && CATALOG[b].top) || ((CATALOG[a].hood || CATALOG[a].opens) && (CATALOG[b].hood || CATALOG[b].opens)) || (!CATALOG[a].free && !CATALOG[b].free && (CATALOG[a].alone || CATALOG[b].alone)));
 const lately = {}; // what has been taken off, to go back on as it was
-/** Put a piece on, and take off what it can't be worn with. From the bikini a top and something for the legs go on
+/** Put a piece on, and take off what it can't be worn with. From the bikini or a dress a top and something for the legs go on
  *  together, or she would be left half dressed: what she last had on, or else the first on the rail. */
 function putOn(k) {
   const was = { ...look.clothes }, off = on().filter((q) => clash(q, k)), add = [k], past = Object.keys(lately);
-  if (off.some((q) => CATALOG[q].alone) && !CATALOG[k].alone && !CATALOG[k].free) for (const q of kinds().sort((a, b) => past.indexOf(b) - past.indexOf(a))) if (!CATALOG[q].free && !add.some((p) => p === q || clash(p, q))) add.push(q);
+  const whole = ({ alone, top, legs }) => alone || (top && legs); // the bikini, or a dress
+  if (off.some((q) => whole(CATALOG[q])) && !whole(CATALOG[k]) && !CATALOG[k].free) for (const q of kinds().sort((a, b) => past.indexOf(b) - past.indexOf(a))) if (!CATALOG[q].free && !add.some((p) => p === q || clash(p, q))) add.push(q);
   for (const q of off) { const it = look.clothes[q]; delete lately[q]; lately[q] = it; delete look.clothes[q]; }
   for (const q of add) look.clothes[q] ||= lately[q] || garment(q);
   if (off.length) toast(`${off.map((q) => CATALOG[q].name).join(' and ')} taken off.`, { label: 'Undo', run: () => { for (const q of kinds()) if (was[q]) look.clothes[q] = was[q]; else delete look.clothes[q]; picked = off[0]; dress(); openTab('clothes'); } });

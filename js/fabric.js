@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 
 /** How many metres of cloth one picture covers. */
-export const ACROSS = { plain: 0.034, swim: 0.02, denim: 0.090, crepe: 0.036, fleece: 0.056, worn: 0.128 };
+export const ACROSS = { plain: 0.034, swim: 0.02, denim: 0.090, crepe: 0.036, fleece: 0.056, silk: 0.026, worn: 0.128 };
 const made = {};
 /** Those still being drawn. What they are for isn't shown until they are done (`Stage.made`). */
 export const weaving = new Set();

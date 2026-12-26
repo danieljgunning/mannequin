@@ -320,8 +320,31 @@ const tank = (b, o) => {
   return { field, lay, rise: top, cuts: [cut, hem(low)], hold: 'skin', snug: b.armpit + 0.03, even: true, firm: 0.02, close: 0, marks: { half: flat(0.001, bust, 1)[3] } };
 };
 
+/** A long silk dress, cut on the bias: close over the bust, waist and hips, and from the fullest part of the seat it falls free, a little wider all the way
+ *  down. A V neck between two thin straps (slip.js), and a low back. Past the floor, more length is more cloth lying on it, most of it behind her. */
+const slip = (b, o) => {
+  const bust = fullest(b), dy = b.torso.dy, floor = -(o.lift || 0), ease = mix(0.0020, 0.0140, o.fit), lean = mix(1.10, 0.25, o.fit) * dy, flare = mix(0.030, 0.150, o.fit) * dy, from = b.hipLine + 0.02;
+  const low = floor + mix(0.36, 0.006, clamp(o.length / 0.55, 0, 1)), more = clamp((o.length - 0.55) / 0.45, 0, 1), POOL = 0.12, toes = o.tops ? o.tops.reduce((l, h, i) => (h > 0.004 ? i : l), 0) / 100 - 0.10 : 0, at = Math.round(0.03 / dy), shod = clamp(toes - b.torso.cz[at] - b.torso.r[at * b.torso.A], 0, 0.06); // how much further forward her shoes come than her toes
+  const { tube, lay } = round(b, (r, y, a, above) => { const g = r + ease + (shod + 0.012) * step(0.20, 0.09, y); return y > b.waist ? (y < bust ? Math.max(g, above - lean) : g) : y < from ? Math.max(g, above + flare) : g; });
+  // Where it reaches the floor it turns outwards and lies there.
+  const out = (y, a) => { const u = clamp(1 - (y - low) / POOL, 0, 1); return more * (0.13 + 0.065 * (1 - Math.cos(a)) * more) * (1 + 0.10 * Math.sin(3 * a + 1) + 0.07 * Math.sin(5 * a + 2)) * u ** 2.6; };
+  const lift = (y, a) => (more ? (0.010 + 0.016 * more) * (0.55 + 0.45 * Math.sin(7 * a + 0.4) * Math.sin(2 * a + 1.3)) * step(low + 0.15, low + 0.02, y) : 0); // and in ripples, having more cloth round it than lies flat
+  const deep = mix(0.008, 0.026, o.fit), turn = (x, y, z) => Math.atan2(x, z - tube.cz[Math.round(clamp((y - tube.y0) / dy, 0, tube.L - 1))]), field = (x, y_, z) => {
+    const a = turn(x, y_, z), y = y_ - lift(y_, a), pool = out(y, a), slope = more && y < low + POOL ? (pool - out(y + 0.002, a)) / 0.002 : 0;
+    return (tube.eval(x, y, z) - pool - deep * step(b.crotch + 0.02, 0.22, y) * (Math.sin(6 * a + 0.7) + 0.6 * Math.sin(9 * a + 2) - 0.4)) / Math.hypot(1, slope);
+  };
+  // The neckline, by how far round she is: the V in front, up to where the straps are, then down under the arms and lower behind.
+  const vee = bust + 0.012, strap = 0.088, peak = vee + 0.080, side = b.armpit - 0.038, back = mix(b.waist, bust, 0.42);
+  const edge = (x, z) => { const X = Math.abs(x), a = Math.atan2(X, z - b.shoulder[2] - 0.012) / Math.PI; return z > b.shoulder[2] - 0.012 && X < strap ? mix(vee, peak, (Math.hypot(X, 0.011) - 0.011) / (Math.hypot(strap, 0.011) - 0.011)) : a < 0.5 ? mix(peak, side, 1 - (1 - clamp((X - strap) / 0.050, 0, 1)) ** 2) : mix(side, back, step(0.50, 0.93, a)); };
+  const top = (x, y, z) => { const h = 0.003, e = edge(x, z); return (y - e) / Math.hypot(1, Math.min(2, Math.hypot(edge(x + h, z) - e, edge(x, z + h) - e) / h)); };
+  const along = Array.from({ length: 61 }, () => 0); for (let i = 1; i < 61; i++) along[i] = along[i - 1] + Math.hypot(0.002, out(low + (i - 1) * 0.002, 1.8) - out(low + i * 0.002, 1.8)); // lengths up the cloth from the hem, which is nearly flat at first
+  const end = Object.assign((x, y, z) => { y -= lift(y, turn(x, y, z)); const k = (y - low) / 0.002; if (k < 0) return low - y; const i = Math.min(59, k | 0); return -(k > 60 ? along[60] + y - low - 0.12 : mix(along[i], along[i + 1], k - i)); }, { hem: true });
+  const pin = (y, edge_) => mix(0.05, 0.25, step(0.030, 0.004, edge_)) * step(b.hipLine + 0.035, b.waist, y);
+  return { field, lay, rise: peak, cuts: [top, end], hold: 'slip', pin, snug: b.armpit + 0.03, even: true, size: (y) => mix(0.0205, 0.0135, step(b.crotch - 0.05, b.waist, y)), firm: 0.012, feet: 0.11, open: true, close: 0, long: 0.74, wide: 0.62, marks: { slip: true, vee, strap, peak, back, side, ridge: b.shoulder[2] } };
+};
+
 const PATTERNS = {
-  tank,
+  tank, slip,
   tube: (b, o) => {
     // Drawn straight across between the two sides of the bust, and falling from it a little way before it meets the ribs.
     const bust = fullest(b), rise = bust + 0.062, ease = mix(0.002, 0.014, o.fit), lean = mix(0.75, 0.10, o.fit) * b.torso.dy, end = mix(bust - 0.075, b.waist + 0.030, o.length);
@@ -354,7 +377,7 @@ const PATTERNS = {
 };
 
 // Metres between points of cloth.
-const SPACING = { shorts: 0.0135, tube: 0.0115, tank: 0.0105, skirt: 0.0155, shirt: 0.0180, hoodie: 0.0190, sprayed: 0.0190, crop: 0.0175, ...Object.fromEntries(Object.entries(RECIPES).map(([id, r]) => [id, r.spacing])) };
+const SPACING = { shorts: 0.0135, tube: 0.0115, tank: 0.0105, slip: 0.0160, skirt: 0.0155, shirt: 0.0180, hoodie: 0.0190, sprayed: 0.0190, crop: 0.0175, ...Object.fromEntries(Object.entries(RECIPES).map(([id, r]) => [id, r.spacing])) };
 
 const keeper = (p) => (x, y, z) => { let m = -1; for (const c of p.cuts) m = Math.max(m, c(x, y, z)); return m; };
 const cuffsOf = (p) => p.cuts.find((c) => c.cuff)?.cuff;
@@ -372,7 +395,7 @@ export function cutGarment(b, kind, opts) {
   // The mesher first asks about the middle of a block of cells: that may lie past a cut while a corner of it does not.
   let block = 0;
   const field = { prepare: (x, y, z, R) => { block = R * 1.2; }, eval: (x, y, z) => { const f = p.field(x, y, z) * 0.4, far = 0.05 + block; block = 0; return keep(x, y, z) > far ? Math.max(f, 0.3) : f; } };
-  const s = SPACING[kind], X = p.wide || 0.42, Z = 0.42, Y = p.rise + 0.08;
+  const s = SPACING[kind], X = p.wide || 0.42, Z = p.long || 0.42, Y = p.rise + 0.08;
   // Mirror the grid about the centre line so both sides are cut alike.
   const half = Array.from(axis(s / 2, X, s)), xs = Float64Array.from([...half.map((v) => -v).reverse(), ...half]), ys = axis(-0.03 - (opts.lift || 0), Y, p.close ? (y) => (y < p.close ? s * 0.62 : s) : s), zs = axis(-Z, Z, s);
   const raw = polygonize(field, xs, ys, zs);
@@ -382,7 +405,7 @@ export function cutGarment(b, kind, opts) {
       const x = P[o], y = P[o + 1], z = P[o + 2], h = 0.0012, f = p.field(x, y, z), a = (p.field(x + h, y, z) - f) / h, b = (p.field(x, y + h, z) - f) / h, c = (p.field(x, y, z + h) - f) / h, g = a * a + b * b + c * c;
       if (g > 0.05) { const t = clamp(f / g, -0.003, 0.003); P[o] -= a * t; P[o + 1] -= b * t; P[o + 2] -= c * t; }
     };
-    m = even(m, (y) => s * mix(p.close ? 0.86 : 1, 1, step(p.close, p.close + 0.12, y)), put);
+    m = even(m, p.size || ((y) => s * mix(p.close ? 0.86 : 1, 1, step(p.close, p.close + 0.12, y))), put);
   }
   relax(m, p.even ? 4 : 7);
   const n = m.position.length / 3;
@@ -399,6 +422,7 @@ export function cutGarment(b, kind, opts) {
     if (p.round) m.round.set(p.round(x, y, z), i * 2);
     if (p.hold === 'neck') m.pin[i] = m.head[i] < 0.020 ? 0.25 : m.part[i] > 0.5 && m.tail[i] < 0.036 ? 0.14 : 0; // held round the neck, and the cuffs keep to the wrists
     if (p.hold === 'all') m.pin[i] = mix(0.04, 0.25, step(0.030, 0.004, m.edge[i])); // it grips all over, and most along its edges
+    if (p.hold === 'slip') m.pin[i] = p.pin(y, -p.cuts[0](x, y, z)); // held down to the hips, and free below them
     if (p.hold === 'skin') m.pin[i] = mix(0.10, 0.25, step(0.030, 0.004, m.edge[i])); // it goes wherever the skin does
     if (p.hold === 'top') m.pin[i] = m.edge[i] < 0.034 && y > b.hipLine ? 0.25 : 0;
   }
