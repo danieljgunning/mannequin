@@ -6,6 +6,7 @@ import { dye, tuckedDepth } from './skin.js';
 import { BAND, clothMaterial } from './tailoring.js';
 import { Surface, Trim, along, gloom } from './cords.js';
 import { Fittings } from './hoodie.js';
+import { Shreds } from './shreds.js';
 
 // What can be worn, and whose it is. The bikini is drawn by bikini.js; the rest is simulated cloth, where
 // `layer` decides what sits on top of what. `first` is what each starts out in, `alone` can't be worn with
@@ -17,6 +18,7 @@ export const CATALOG = {
   tube: { name: 'Boob tube', his: false, color: '#7db4dc', cloth: true, layer: 0, length: 0.35, fit: 0.20, thick: 0.0014, fabric: 'rib' },
   skirt: { name: 'Skirt', his: false, color: '#7db4dc', legs: true, cloth: true, layer: 0, length: 0.30, fit: 0.50, thick: 0.0012, fabric: 'crepe' },
   denims: { name: 'Baggy jeans', his: false, color: '#6d89a8', legs: true, feet: true, cloth: true, layer: 0, length: 0.80, fit: 0.55, thick: 0.0020, fabric: 'denim', ease: 6 }, // hers, made like his
+  shreds: { name: 'Shredded jeans', his: false, color: '#1b1b1d', legs: true, feet: true, torn: true, cloth: true, layer: 0, length: 0.86, fit: 0.60, thick: 0.0020, fabric: 'denim', ease: 6 }, // the torn bands over them are in shreds.js
   boots: { name: 'Watchman boots', section: 'Footwear', shoe: true, his: false, free: true, color: '#5f5b5c' }, // solid, drawn by boots.js
   loafers: { name: 'Penny loafers', section: 'Footwear', shoe: true, his: false, free: true, color: '#141414' }, // by loafers.js
   runners: { name: 'Retro runners', section: 'Footwear', shoe: true, his: false, free: true, color: '#1d5a45' }, // by runners.js. The colour is for the trim
@@ -241,7 +243,7 @@ export class Wardrobe {
     mesh.customDepthMaterial = tuckedDepth(); mesh.customDepthMaterial.side = THREE.DoubleSide;
     if (old) this.bin(old);
     this.group.add(mesh);
-    this.worn[m.id] = { mesh, smoother: sm, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g, sm.skin) : null, more: CATALOG[m.id].hood ? new Fittings(this.figure, m, g, sm.skin) : null };
+    this.worn[m.id] = { mesh, smoother: sm, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g, sm.skin) : null, more: CATALOG[m.id].hood ? new Fittings(this.figure, m, g, sm.skin) : CATALOG[m.id].torn ? new Shreds(m, g, sm.skin) : null };
     const { cord } = this.worn[m.id]; if (cord) mesh.add(cord.shadow, cord.mesh); const { more } = this.worn[m.id]; if (more) mesh.add(...more.meshes);
     this.move(m.id, m.x); this.paint(m.id);
     this.still = false;

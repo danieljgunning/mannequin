@@ -289,6 +289,27 @@ MAKE.crop = MAKE.hoodie;
 // Hers are made the same way. They hang closer at the top, so there is less pulling between the legs, which on paler denim shows as a star.
 MAKE.denims = { ...MAKE.jeans, cut: JEANS.replace('.0060 * pull', '.0016 * pull').replace('(pull * exp(-away / .10) * 1.1', '(pull * exp(-away / .10) * .35') };
 
+// And her shredded ones, in black: sewn in black thread, with a silver button and rivets. The denim is rugged: thick uneven yarn, crushed into
+// hard little creases that run into one another, with the dye rubbed off along their crowns and scuffed away in dry patches.
+const CRUSH = `
+  float gScuff;
+  /** Hard creases, as in stiff cloth that has been crumpled up: 1 along the crown of each. */
+  float ridge(vec2 p) { return 1. - abs(2. * mist(p) - 1.); }
+  float cut(`;
+MAKE.shreds = { ...MAKE.denims, yarn: 'worn', deep: .00042, loose: .0014, uneven: .12, tint: 0, light: { roughness: 0.96, sheenRoughness: 0.9, specularIntensity: 0.10 },
+  // The yarn runs straight down beside the middle seam: lengths round the body bend there, on their way from one tube to two, and thick yarn shows it.
+  thread: `vec2((r.x > 0. ? -1. : 1.) * (l.y > 0. ? 1. : -1.) * mix(l.x - .5 * l.w, .11 - mix(l.w - l.x, .21 * asin(min(abs(r.x) / .21, .9)), smoothstep(.150, .040, abs(r.x))), smoothstep(uCrotch - .22, uCrotch - .02, r.y)), r.y)`,
+  cut: MAKE.denims.cut.replace('float cut(', CRUSH).replace(/return h;\s*\}\s*$/, `
+    vec2 q = vec2(s + which, r.y); q += .016 * vec2(mist(q.yx * 31. + 4.), mist(q * 27.)); float big = ridge(vec2(q.x * 21. + q.y * 9., q.y * 34. - q.x * 6.)), small = ridge(vec2(q.x * 58. - q.y * 22., q.y * 71. + q.x * 19.)), flat_ = body * (1. - gMetal) * smoothstep(0., .03, below);
+    big *= big; small *= small; h += flat_ * (.0034 * big + .0013 * small * (.4 + .6 * big)) * smoothstep(.0040, .0014, w);
+    gScuff = flat_ * (.34 * smoothstep(.45, 1., big) * mist(q * 38. + 2.) + .20 * smoothstep(.60, .98, small) * big + .50 * smoothstep(.54, .82, .6 * mist(q * vec2(34., 26.) + 9.) + .4 * mist(q * vec2(120., 90.))));
+    return h;
+  }`), tone: `
+        // The yarn decides where the dye has gone: off its crowns first, and never out of the gaps between.
+        vec3 pale = max(mix(vec3(.30, .32, .35), diffuseColor.rgb, .25), diffuseColor.rgb); float n = (yarn.g - .40) * 2.6, plain_ = 1. - gMetal, rub = .02 + .26 * max(gWear, 0.) + .32 * gScuff + .06 * smoothstep(uCrotch - .02, uCrotch + .13, vRest.y);
+        base = mix(base, pale, clamp((rub + n * (.07 + .75 * rub)) * plain_, 0., .75)) * mix(1., (1. - .55 * yarn.b * near) * (1. + .30 * n), plain_); base *= (1. + .4 * min(gWear, 0.)) * (1. - .6 * gDip);
+        base = mix(base, base * .55, gHide); base = mix(base, diffuseColor.rgb * .45, .75 * clamp(gSeam, 0., 1.)); base = mix(base, mix(diffuseColor.rgb * 1.3, vec3(.13, .135, .145), .8), .9 * clamp(gStitch, 0., 1.)); base = mix(base, vec3(.62, .63, .65), gMetal);` };
+
 const bend = `{ vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition), a = cross(dy, normal), b = cross(normal, dx); float det = dot(dx, a) * faceDirection;
   normal = normalize(abs(det) * normal - sign(det) * ((hx - hh) * a + (hy - hh) * b)); }`;
 
