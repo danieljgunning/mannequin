@@ -1,6 +1,7 @@
 // The tailor. Measures the body into simple tubes, wraps a loose surface round
 // them for each kind of garment, then cuts waist and hem. The result is
 // the garment's rest shape: how big the cloth is before gravity gets hold of it.
+import { RECIPES } from '../recipes.js';
 import { polygonize, axis, even } from './mesher.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -204,8 +205,8 @@ const fullest = (b) => { let best = -9, at = 0; for (let y = b.waist + 0.06; y <
 /** Baggy jeans: low on the hips, dropped between the legs, and wide all the way down. Past the floor, more length is more cloth to
  *  bunch up. `at` is how wide a leg is at the crotch, the knee and the floor, close and loose, and `lift` how far shoes raise the feet off the floor.
  *  `bow` rounds the leg out below the knee, like a barrel. Once the hem is down by the foot, the front is cut shorter than the back, as a tailor would, to end on top of the foot or shoe (`tops`). Without that the front crumples. */
-const jeans = (b, o, { high, at, drop: by, seat, ease = [0.004, 0.014], flute = [0.001, 0.0045], deep = [0.008, 0.0250], tall = [0.15, 0.42], near, every, bow = 0 }) => {
-  const rise = mix(b.waist, b.crotch, high), knee = b.J['l-knee'][1], lift = o.lift || 0, more = clamp((o.length - 0.7) / 0.3, 0, 1), low = mix(0.26, 0.020, clamp(o.length / 0.7, 0, 1)) - lift + 0.024 * more, slack = more && mix(...deep, more) * (1 - 0.35 * o.fit * o.fit), up = mix(...tall, more) - lift, w = at.map(([a, c], i) => mix(a, c, o.fit) + (o.tuck && i === 2 ? 0.018 : 0));
+const jeans = (b, o, { high, at, drop: by, seat, ease = [0.004, 0.014], flute = [0.001, 0.0045], deep = [0.008, 0.0250], tall = [0.15, 0.42], near, every, bow: round_ = [0, 0] }) => {
+  const rise = mix(b.waist, b.crotch, high), knee = b.J['l-knee'][1], lift = o.lift || 0, bow = mix(...round_, o.fit), more = clamp((o.length - 0.7) / 0.3, 0, 1), low = mix(0.26, 0.020, clamp(o.length / 0.7, 0, 1)) - lift + 0.024 * more, slack = more && mix(...deep, more) * (1 - 0.35 * o.fit * o.fit), up = mix(...tall, more) - lift, w = at.map(([a, c], i) => mix(a, c, o.fit) + (o.tuck && i === 2 ? 0.018 : 0));
   const wide = (y) => (y > knee ? mix(w[1], w[0], clamp((y - knee) / (b.crotch - knee), 0, 1)) : mix(w[2], w[1], clamp(y / knee, 0, 1))) + bow * step(0.01, knee * 0.55, y) * step(b.crotch - 0.04, knee * 0.70, y);
   const mid = b.leg.cz[Math.round(0.12 / b.leg.dy)], front = mid + w[2] * 0.88, top = o.tops ? o.tops[clamp(Math.round(front * 100) + 10, 0, 35)] : 0;
   const over = o.tuck ? Math.max(0, o.tuck - low) : clamp((top - low) * mix(0.80, 1.15, o.fit * o.fit), 0, 0.12) * step(0.14, 0.05, low + lift), side = b.leg.cx[Math.round(0.12 / b.leg.dy)], arch = over > 0.002 ? (z, x) => over * (o.tuck ? step(-0.004, 0.044, (z - mid) * Math.cos(o.turn) + (Math.abs(x) - side) * Math.sin(o.turn)) : step(mid - 0.045, front + 0.01, z)) : undefined; // or it ends inside the shoe, behind the tongue, and turns with the foot
@@ -275,19 +276,14 @@ const PATTERNS = {
       rise, cuts: [below(rise), hem(mix(b.crotch - 0.045, b.J['l-knee'][1] + 0.02, o.length))], hold: 'top',
     };
   },
-  jeans: (b, o) => jeans(b, o, { high: 0.24, at: [[0.090, 0.136], [0.076, 0.134], [0.070, 0.126]], drop: [0.004, 0.040], seat: [0.005, 0.024] }),
-  denims: (b, o) => jeans(b, o, { high: 0.22, at: [[0.086, 0.128], [0.078, 0.134], [0.076, 0.134]], drop: [0.003, 0.028], seat: [0.004, 0.018] }), // hers
-  // Hers under all the torn bands: far wider, rounded out below the knee and drawn in again at the hem.
-  shreds: (b, o) => jeans(b, o, { high: 0.16, at: [[0.092, 0.140], [0.098, 0.146], [0.088, 0.128]], drop: [0.004, 0.030], seat: [0.004, 0.016], bow: mix(0.016, 0.034, o.fit) }),
-  // Close all the way to the knee, then straight. The spare length stacks in many small rings, as there is no room for big ones.
-  skinny: (b, o) => jeans(b, o, { high: 0.27, at: [[0.076, 0.094], [0.055, 0.076], [0.053, 0.076]], drop: [0, 0.008], seat: [0, 0.008], ease: [0.0005, 0.007], flute: [0, 0.001], deep: [0.004, 0.0150], tall: [0.12, 0.42], near: 0.0055, every: 0.062 }),
+  ...Object.fromEntries(Object.entries(RECIPES).map(([id, r]) => [id, (b, o) => jeans(b, o, r.cut)])),
   // His is boxy and comes down over his waistband. Hers is cropped: it ends about her waist, and follows her in towards it.
   hoodie: (b, o) => hoodie(b, o, { ends: [b.waist - 0.035, b.crotch - 0.02], ease: [0.012, 0.050], arm: [0.012, 0.044], hang: 0.97, grip: 0.014, drop: 0.030 }),
   crop: (b, o) => hoodie(b, o, { ends: [fullest(b) - 0.135, b.waist - 0.03], ease: [0.006, 0.048], arm: [0.014, 0.034], hang: 0.80, grip: 0.010, drop: 0.022 }),
 };
 
 // Metres between points of cloth.
-const SPACING = { shorts: 0.0135, tube: 0.0115, skirt: 0.0155, jeans: 0.0190, denims: 0.0185, shreds: 0.0190, skinny: 0.0155, hoodie: 0.0190, crop: 0.0175 };
+const SPACING = { shorts: 0.0135, tube: 0.0115, skirt: 0.0155, hoodie: 0.0190, crop: 0.0175, ...Object.fromEntries(Object.entries(RECIPES).map(([id, r]) => [id, r.spacing])) };
 
 const keeper = (p) => (x, y, z) => { let m = -1; for (const c of p.cuts) m = Math.max(m, c(x, y, z)); return m; };
 const cuffsOf = (p) => p.cuts.find((c) => c.cuff)?.cuff;

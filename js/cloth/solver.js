@@ -2,7 +2,10 @@
 // extended position based dynamics (many tiny steps, one pass each). The cloth
 // lives in the turntable's frame, so spinning the figure adds the forces you
 // would feel if you were standing on it.
+// The sums themselves are in tools/cloth.py, made into cloth.wasm, and `K` is what calls them. They work on lists that lie in its own
+// memory (heap.js), four numbers a point, so x, y and z of point i are at i * 4 here.
 import { boundaryOf } from './cut.js';
+import { K, Block } from './heap.js';
 
 const DT = 1 / 60;
 
@@ -44,49 +47,53 @@ class Hash {
   }
 }
 
+/** The same, for points in the fast memory. `at` is where they are, `n` how many. */
+class Box {
+  constructor(block, cell, bits, at, n) {
+    const mask = (1 << bits) - 1, f = block.f32(8); this.at = f.at; f[0] = cell;
+    block.i32(8, f.at).set([mask, block.i32(mask + 2).at, block.i32(n).at, at, n, block.i32(n).at], 1);
+  }
+  build() { K.box(this.at); }
+}
+
 /** Something cloth has to stay behind: points and which way out of it is. */
-export const gateOf = (g) => { if (g) { g.hash = new Hash(0.034, 12); g.hash.build(g.p); } return g || null; };
+export const gateOf = (g) => {
+  if (!g) return null;
+  const n = g.p.length / 3, block = new Block(n * 48 + 40000), p = block.points(n, g.p), nor = block.points(n, g.n); g.block = block; g.P = p.at; g.N = nor.at; g.hash = new Box(block, 0.034, 12, p.at, n); g.hash.build(); return g;
+};
 
 export class Collider {
   constructor(index, count) {
-    const sets = new Uint32Array(count + 1);
+    const block = new Block(count * 128 + index.length * 4 + 700000), sets = block.i32(count + 1), list = block.i32(index.length);
     for (const v of index) sets[v + 1] += 1;
     for (let i = 0; i < count; i++) sets[i + 1] += sets[i];
-    const fill = sets.slice(0, count), list = new Uint32Array(index.length);
+    const fill = sets.slice(0, count);
     for (let i = 0; i < index.length; i += 3) for (let k = 0; k < 3; k++) list[fill[index[i + k]]++] = index[i + ((k + 1) % 3)];
-    this.start = sets; this.list = list;
-    this.hash = new Hash(0.034, 16);
-  }
-  move(p, n, arm, crotch = 0) {
-    this.p = p; this.n = n; this.arm = arm; this.hash.build(p);
+    this.start = sets; this.list = list; this.count = count; this.P = block.points(count); this.N = block.points(count);
     // The same body without its arms, for cloth that hangs from the trunk.
-    this.bare = p.slice(); for (let i = 0; i < arm.length; i++) if (Math.abs(arm[i]) > 0.5) this.bare[i * 3] = 99;
-    (this.trunk ||= new Hash(0.034, 16)).build(this.bare);
-    this.span(crotch);
+    this.B = block.points(count); this.W = block.points(count); /* where it was before */ this.hash = new Box(block, 0.034, 16, this.P.at, count); this.trunk = new Box(block, 0.034, 16, this.B.at, count); this.web = block.f32(80 * 8);
+    this.loan = block.f32(count * 3 + 1); // for lists as they come, three numbers a point
+  }
+  put(list, to) { this.loan.set(list); K.unpack(this.loan.at, to.at, this.count); }
+  /** A pose moves the skin a little at a time, and which is near is followed as it goes, so then the boxes are sorted in turn. */
+  move(p, n, arm, crotch = 0, posed = false) {
+    if (this.arm !== arm) { this.arm = arm; this.arms = Int32Array.from(arm.keys()).filter((i) => Math.abs(arm[i]) > 0.5); }
+    if (posed) K.copy(this.P.at, this.W.at, this.count); this.put(p, this.P); this.put(n, this.N); this.turn_ = !this.turn_; if (!posed || this.turn_) this.hash.build();
+    K.copy(this.P.at, this.B.at, this.count); for (const i of this.arms) this.B[i * 4] = 99;
+    if (!posed || !this.turn_) this.trunk.build(); this.legs = crotch;
   }
   /** What a skirt rests on between the legs: at each height, a straight line from the front of one to the front of the
    *  other, and the same behind. Eight numbers a level: x and z of the right front, left front, right back, left back. */
-  span(crotch) {
-    const p = this.bare, L = (this.levels = Math.ceil(Math.max(0, crotch - 0.01) / 0.02) + 1), W = (this.web = new Float32Array(L * 8));
+  span() {
+    const crotch = this.legs; if (crotch === null) return; this.legs = null; // only when a skirt asks for it
+    const p = this.B, L = (this.levels = Math.min(80, Math.ceil(Math.max(0, crotch - 0.01) / 0.02) + 1)), W = this.web.subarray(0, L * 8);
     for (let l = 0; l < L; l++) for (let k = 0; k < 4; k++) W[l * 8 + k * 2 + 1] = k < 2 ? -9 : 9;
-    for (let i = 0; i < p.length; i += 3) {
+    for (let i = 0; i < p.length; i += 4) {
       const l = Math.round(p[i + 1] / 0.02); if (l >= L || p[i] > 9) continue;
       const side = p[i] > 0 ? 2 : 0, f = l * 8 + side, b = f + 4;
       if (p[i + 2] > W[f + 1]) { W[f] = p[i]; W[f + 1] = p[i + 2]; } if (p[i + 2] < W[b + 1]) { W[b] = p[i]; W[b + 1] = p[i + 2]; }
     }
     for (let t = 0; t < 3; t++) { const was = W.slice(); for (let i = 8; i < W.length - 8; i++) if (Math.abs(was[i - 8]) < 5 && Math.abs(was[i]) < 5 && Math.abs(was[i + 8]) < 5) W[i] = (was[i - 8] + 2 * was[i] + was[i + 8]) / 4; }
-  }
-  /** Walk downhill along the skin from the last known closest point. */
-  climb(v, x, y, z, trunk) {
-    const { start, list } = this, p = trunk ? this.bare : this.p;
-    let d = (p[v * 3] - x) ** 2 + (p[v * 3 + 1] - y) ** 2 + (p[v * 3 + 2] - z) ** 2;
-    for (let hop = 0; hop < 4; hop++) {
-      let to = -1;
-      for (let i = start[v]; i < start[v + 1]; i++) { const q = list[i] * 3, e = (p[q] - x) ** 2 + (p[q + 1] - y) ** 2 + (p[q + 2] - z) ** 2; if (e < d) { d = e; to = list[i]; } }
-      if (to < 0) break;
-      v = to;
-    }
-    return v;
   }
 }
 
@@ -95,14 +102,19 @@ export class Garment {
     this.id = id; this.mesh = mesh; this.layer = layer;
     this.n = mesh.position.length / 3;
     this.rest = mesh.position.slice();
+    const n = this.n, tris = mesh.index.length, m = (this.block = new Block(n * 790 + tris * 48 + 400000));
+    this.x = m.points(n); this.prev = m.points(n); this.v = m.points(n); this.nor = m.points(n); this.target = m.points(n); this.form = m.points(n); this.rest4 = m.points(n); this.go = m.points(n); this.sum = m.points(n);
+    this.near = m.i32(n).fill(-1); this.under = m.i32(n).fill(-1); this.over = m.i32(n).fill(-1); this.gated = m.i32(n).fill(-1); this.ties = m.i32(n * 3); this.tieShare = m.f32(n * 3); this.hangs = m.u8(n); this.underOf = m.u8(n); this.may = m.u8(n); this.edge = m.u8(n);
+    this.tris = m.i32(tris); for (let i = 0; i < tris; i++) this.tris[i] = mesh.index[i] * 16;
+    this.hash = new Box(m, 0.034, 14, this.x.at, n); this.selfHash = new Box(m, 0.0125, 14, this.x.at, n); this.most = n * 8; this.pairs = m.i32(this.most * 2); this.paired = 0;
     this.bind(body); this.links();
     if (mesh.sleeves || body.bent) { this.refit(body, true); this.lengths(); } // now that neighbours are known, ease the arm into the body
-    this.x = this.target.slice(); this.prev = this.x.slice();
-    this.v = new Float32Array(this.n * 3); this.nor = new Float32Array(this.n * 3);
-    this.near = new Int32Array(this.n).fill(-1); this.under = new Int32Array(this.n).fill(-1); this.over = new Int32Array(this.n).fill(-1);
+    this.x.set(this.target); this.prev.set(this.x);
     this.setFabric('cotton'); this.normals();
     this.energy = 1; this.calm = 0; this.frame = 0;
   }
+  /** Give back the memory it was in. */
+  free() { this.block.free(); this.net?.free(); }
 
   /** Tie each point of the pattern to the three nearest skin points. */
   bind(body) {
@@ -112,7 +124,7 @@ export class Garment {
     H.build(P);
     // A sleeve belongs to its arm, however close the ribs are, or its cuff hangs crooked.
     const Q = this.mesh.sleeves ? body.positions.map((v, i) => (Math.abs(body.arm[(i / 3) | 0]) < 0.6 ? 99 : v)) : null, S = Q && new Hash(0.09, 14); S?.build(Q);
-    this.tie = new Int32Array(n * 3); this.tieW = new Float32Array(n * 3); this.offset = new Float32Array(n * 3);
+    this.tie = new Int32Array(n * 3); this.tieW = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       const x = this.rest[i * 3], y = this.rest[i * 3 + 1], z = this.rest[i * 3 + 2];
       // A sparse full search is plenty for points hanging far from the body.
@@ -121,19 +133,17 @@ export class Garment {
       if (a < 0) a = H.nearest(x, y, z);
       if (a < 0) for (let v = 0; v < P.length; v += 21) { const d = (P[v] - x) ** 2 + (P[v + 1] - y) ** 2 + (P[v + 2] - z) ** 2; if (d < bd) { bd = d; a = v / 3; } }
       this.tie[i * 3] = a;
-      const { start, list } = body.collider;
+      const { start, list } = body.collider; this.may[i] = 0;
       this.tie[i * 3 + 1] = start[a + 1] > start[a] ? list[start[a]] : a;
       this.tie[i * 3 + 2] = start[a + 1] > start[a] + 1 ? list[start[a] + 1] : a;
       this.tieW.set([0.5, 0.25, 0.25], i * 3);
     }
-    for (let i = 0; i < n * 3; i++) this.offset[i] = 0;
-    this.place(body, this.rest);
-    for (let i = 0; i < n * 3; i++) this.offset[i] = this.rest[i] - this.follow[i];
+    this.place(body);
     this.build = this.follow.slice();
     this.refit(body, true);
   }
 
-  place(body, out) {
+  place(body) {
     const P = body.positions, n = this.n, f = (this.follow ||= new Float32Array(n * 3));
     this.armW ||= new Float32Array(n);
     for (let i = 0; i < n; i++) {
@@ -142,47 +152,52 @@ export class Garment {
       for (let k = 0; k < 3; k++) { const v = this.tie[i * 3 + k], t = this.tieW[i * 3 + k]; for (let a = 0; a < 3; a++) f[i * 3 + a] += P[v * 3 + a] * t; w += body.arm[v] * t; }
       this.armW[i] = this.mesh.sleeves ? w : 0;
     }
-    return out;
   }
 
-  /** The body changed: move the pattern with it and carry the cloth along. */
-  refit(body, first = false) {
-    const n = this.n, before = this.target?.slice();
-    this.place(body);
-    const move = this.follow.map((v, i) => v - this.build[i]);
-    // Neighbouring points can be tied to different legs; blend that away.
-    if (!first) this.smooth(move, 14);
-    this.shape ||= new Float32Array(n * 3);
-    for (let i = 0; i < n * 3; i++) this.shape[i] = this.rest[i] + (first ? 0 : move[i]);
-    if (this.mesh.sleeves && this.ea) this.smoothW(this.armW);
-    this.hangs = Uint8Array.from(this.armW, (w) => (Math.abs(w) < 0.12 ? 1 : 0));
-    this.target ||= new Float32Array(n * 3);
-    body.pose(this.shape, this.armW, this.target);
+  /** The body changed: move the pattern with it and carry the cloth along. If it has only gone into another pose, the pattern is as it was. */
+  refit(body, first = false, posed = false) {
+    const n = this.n, T = this.target, before = first ? null : T.slice(); posed &&= Boolean(this.plain);
+    if (!posed) {
+      this.place(body);
+      const move = this.follow.map((v, i) => v - this.build[i]);
+      // Neighbouring points can be tied to different legs; blend that away.
+      if (!first) this.smooth(move, 14);
+      this.shape ||= new Float32Array(n * 3);
+      for (let i = 0; i < n * 3; i++) this.shape[i] = this.rest[i] + (first ? 0 : move[i]);
+      if (this.mesh.sleeves && this.ea) this.smoothW(this.armW);
+      for (let i = 0; i < n; i++) this.hangs[i] = Math.abs(this.armW[i]) < 0.12 ? 1 : 0;
+      this.plain = body.pose(this.shape, this.armW, new Float32Array(n * 3)); four(this.shape, this.form);
+      // Sleeves are set in pointing part of the way down, as on a real shirt, or they stand out like wings.
+      this.pattern = this.mesh.sleeves ? body.pose(this.shape, this.armW, new Float32Array(n * 3), 0.86) : this.shape;
+    }
+    four(this.plain, T);
     // In a pose the cloth goes where the skin beneath it has gone, though it is still cut for the standing body.
-    if (body.bent && this.ea) { const go = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const v = this.tie[i * 3 + k] * 3, t = this.tieW[i * 3 + k]; for (let a = 0; a < 3; a++) go[i * 3 + a] += (body.posed[v + a] - body.stood[v + a]) * t; } this.smooth(go, 14); for (let i = 0; i < n * 3; i++) this.target[i] += go[i]; }
-    // Sleeves are set in pointing part of the way down, as on a real shirt, or they stand out like wings.
-    this.pattern = this.mesh.sleeves ? body.pose(this.shape, this.armW, new Float32Array(n * 3), 0.86) : this.shape;
+    if (body.bent && this.ea) {
+      const go = this.go, { posed: P, stood: S } = body, { tie, tieW } = this;
+      for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) { let sum = 0; for (let k = i * 3; k < i * 3 + 3; k++) { const v = tie[k] * 3 + a; sum += (P[v] - S[v]) * tieW[k]; } go[i * 4 + a] = sum; }
+      K.spread(go.at, this.links_.at, this.ea.length, n, this.share.at, this.sum.at, 14); for (let i = 0; i < n * 4; i++) T[i] += go[i];
+    }
     const turned = body.angle - (this.angle ?? body.angle); this.angle = body.angle;
     if (first) return;
-    // Hanging folds turn with the arm they hang from, or a big change would drag them through it.
-    for (let i = 0; i < n; i++) {
-      const o = i * 3, t = turned * this.armW[i], c = Math.cos(t), s = Math.sin(t), dx = this.x[o] - before[o], dy = this.x[o + 1] - before[o + 1];
-      this.x[o] = this.target[o] + dx * c - dy * s; this.x[o + 1] = this.target[o + 1] + dx * s + dy * c; this.x[o + 2] += this.target[o + 2] - before[o + 2];
+    // In a pose each bit of cloth is carried, and turned, by the skin it lies on, or sleeves would be dragged off the arm.
+    if (posed) {
+      const { ties, tieShare, go } = this, c = body.collider; for (let i = 0; i < n * 3; i++) { ties[i] = this.tie[i] * 16; tieShare[i] = this.tieW[i]; }
+      K.go_with(n, ties.at, tieShare.at, c.W.at, c.P.at, this.x.at, go.at); K.spread(go.at, this.links_.at, this.ea.length, n, this.share.at, this.sum.at, 6); K.add(this.x.at, go.at, n);
+      this.prev.set(this.x); this.rested = null; this.wake(); return;
     }
-    this.prev.set(this.x);
+    // Hanging folds turn with the arm they hang from, or a big change would drag them through it.
+    const { x, armW } = this;
+    for (let i = 0; i < n; i++) {
+      const o = i * 4, t = turned * armW[i], c = t ? Math.cos(t) : 1, s = t ? Math.sin(t) : 0, dx = x[o] - before[o], dy = x[o + 1] - before[o + 1];
+      x[o] = T[o] + dx * c - dy * s; x[o + 1] = T[o + 1] + dx * s + dy * c; x[o + 2] += T[o + 2] - before[o + 2];
+    }
+    this.prev.set(x);
     this.lengths();
     this.rested = null;
     this.wake();
   }
 
-  smooth(f, times) {
-    const { ea, eb, n } = this, s = new Float32Array(n * 3), c = new Float32Array(n);
-    for (let k = 0; k < times; k++) {
-      s.set(f); c.fill(1);
-      for (let e = 0; e < ea.length; e++) { const a = ea[e], b = eb[e]; c[a]++; c[b]++; for (let q = 0; q < 3; q++) { s[a * 3 + q] += f[b * 3 + q]; s[b * 3 + q] += f[a * 3 + q]; } }
-      for (let i = 0; i < n; i++) for (let q = 0; q < 3; q++) f[i * 3 + q] = s[i * 3 + q] / c[i];
-    }
-  }
+  smooth(f, times) { const { go, n } = this; four(f, go); K.spread(go.at, this.links_.at, this.ea.length, n, this.share.at, this.sum.at, times); for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) f[i * 3 + a] = go[i * 4 + a]; }
   smoothW(w) {
     const { ea, eb, n } = this;
     for (let k = 0; k < 3; k++) { const s = w.slice(), c = new Float32Array(n).fill(1); for (let e = 0; e < ea.length; e++) { s[ea[e]] += w[eb[e]]; s[eb[e]] += w[ea[e]]; c[ea[e]]++; c[eb[e]]++; } for (let i = 0; i < n; i++) w[i] = s[i] / c[i]; }
@@ -213,14 +228,23 @@ export class Garment {
     // A hem is turned up and sewn down, so it is stiffer than the rest and doesn't curl.
     this.soft = Float32Array.from(pairs, (e) => { const { tail, firm } = this.mesh; return firm && (tail[e[0]] + tail[e[1]]) / 2 < firm ? 0.03 : 1; });
     this.pins = Int32Array.from([...this.mesh.pin.keys()].filter((i) => this.mesh.pin[i] > 0));
-    this.rim = new Uint8Array(n); for (const i of boundaryOf(index, n).keys()) this.rim[i] = 1;
+    for (const i of boundaryOf(index, n).keys()) this.edge[i] = 1;
+    // The same again side by side, as the fast sums want them.
+    const m = this.block, L = (this.links_ = m.i32(all.length * 4)), B = (this.folds = m.f32(pairs.length * 12)), Bi = m.i32(pairs.length * 12, B.at), P_ = (this.held = m.f32(this.pins.length * 2)), Pi = m.i32(this.pins.length * 2, P_.at), deg = new Float32Array(n).fill(1);
+    this.span = m.f32(all.length * 4, L.at); this.tied = m.i32(n * 2); this.leash = m.f32(n * 2, this.tied.at); this.share = m.f32(n);
+    all.forEach(([a, b], i) => { L[i * 4] = a * 16; L[i * 4 + 1] = b * 16; deg[a]++; deg[b]++; }); for (let i = 0; i < n; i++) this.share[i] = 1 / deg[i];
+    pairs.forEach((_, i) => { for (let k = 0; k < 4; k++) { Bi[i * 12 + k] = this.bi[i * 4 + k] * 16; B[i * 12 + 4 + k] = this.bk[i * 4 + k]; } });
+    this.pins.forEach((v, i) => { Pi[i * 2] = v * 16; });
     this.lengths();
   }
   lengths() {
     const P = this.pattern, len = (a, b) => Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]);
     for (let i = 0; i < this.ea.length; i++) this.el[i] = len(this.ea[i], this.eb[i]);
     this.tethers();
-    this.curves();
+    this.curves(); this.suits = null;
+    for (let i = 0; i < this.el.length; i++) { this.span[i * 4 + 2] = this.el[i]; this.span[i * 4 + 3] = this.diag[i] ? 1 : 0; }
+    for (let i = 0; i < this.n; i++) { this.tied[i * 2] = this.anchor[i] < 0 ? -1 : this.anchor[i] * 16; this.leash[i * 2 + 1] = this.reach[i]; }
+    for (let i = 0; i < this.br.length; i++) { this.folds[i * 12 + 8] = this.soft[i]; this.folds[i * 12 + 9] = this.br[i]; }
   }
 
   /** The length of cloth between each point and where the garment is held, at the shoulders or waist.
@@ -249,227 +273,113 @@ export class Garment {
     const { bi, bk, pattern: P } = this;
     this.br ||= new Float32Array(bi.length / 4);
     for (let e = 0; e < bi.length; e += 4) { let s = 0; for (let q = 0; q < 3; q++) { let c = 0; for (let k = 0; k < 4; k++) c += bk[e + k] * P[bi[e + k] * 3 + q]; s += c * c; } this.br[e / 4] = Math.sqrt(s); }
-    if (this.x) this.normals();
   }
 
-  setFabric(name) { this.fabric = FABRICS[name] || FABRICS.cotton; this.wake(); }
+  setFabric(name) { this.fabric = FABRICS[name] || FABRICS.cotton; this.suits = null; this.wake(); }
+  /** What is held, or drawn towards somewhere, is so as much in a few steps as in many. */
+  suit(share) {
+    if (this.suits === share) return; this.suits = share;
+    const { held, pins, mesh: { pin } } = this;
+    for (let i = 0; i < pins.length; i++) held[i * 2 + 1] = 1 - (1 - pin[pins[i]]) ** share;
+  }
   wake() { this.calm = this.age = 0; this.asleep = false; }
 
-  normals() {
-    const p = this.x, idx = this.mesh.index, o = this.nor.fill(0);
-    for (let i = 0; i < idx.length; i += 3) {
-      const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
-      const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
-      o[a] += x; o[a + 1] += y; o[a + 2] += z; o[b] += x; o[b + 1] += y; o[b + 2] += z; o[c] += x; o[c + 1] += y; o[c + 2] += z;
-    }
-    for (let i = 0; i < o.length; i += 3) { const l = Math.sqrt(o[i] * o[i] + o[i + 1] * o[i + 1] + o[i + 2] * o[i + 2]) || 1; o[i] /= l; o[i + 1] /= l; o[i + 2] /= l; }
-  }
+  normals() { K.facing(this.x.at, this.n, this.tris.at, this.tris.length / 3, this.nor.at); }
 
   /** Once a frame: which skin, inner cloth and folds of itself is each point near? */
   look(world) {
-    const { x, near, n } = this, body = world.collider, f = this.frame++;
-    for (let i = 0; i < n; i++) {
-      const every = near[i] < 0 ? 4 : 16;
-      if ((i + f) % every === 0 || f < 2) near[i] = (this.hangs[i] ? body.trunk : body.hash).nearest(x[i * 3], x[i * 3 + 1], x[i * 3 + 2]);
-    }
-    const gate = this.mesh.feet && world.gate; if (gate) { this.gated ||= new Int32Array(n); for (let i = 0; i < n; i++) if (f < 2 || (i + f) % 4 === 0 || this.gateWas !== gate) this.gated[i] = gate.hash.nearest(x[i * 3], x[i * 3 + 1], x[i * 3 + 2]); } this.gateWas = gate;
-    const often = world.firm > 0 ? 2 : 4; // fast cloth is checked more often
+    const { x, near, n } = this, body = world.collider, f = this.frame++, each = 31 - Math.clz32(world.frames); // several sixtieths at a time are looked round for once, so then more is looked at
+    K.seek(n, x.at, near.at, this.hangs.at, f, body.hash.at, body.trunk.at, (world.lean ? 64 : 16) >> each);
+    const gate = (this.mesh.feet && world.gate) || null; if (gate) K.seek_some(n, x.at, this.gated.at, f, 4 >> each, gate.hash.at, f < 2 || this.gateWas !== gate ? 1 : 0); this.gateWas = gate;
+    const often = (world.firm > 0 ? 2 : 4) * (world.lean ? 4 : 1) >> each || 1; // fast cloth is checked more often
     this.inner = world.below(this);
-    if (this.inner.length !== this.layers) { this.layers = this.inner.length; this.under.fill(-1); this.seen = 0; }
+    const worn = this.inner.map((g) => g.id).join(); if (worn !== this.layers) { this.layers = worn; this.under.fill(-1); this.seen = 0; }
     // Points that touched nothing last time are checked in turn, a few each frame.
-    this.seen = (this.seen || 0) + 1;
-    if (this.inner.length) for (let i = 0; i < n; i++) {
-      if (this.seen > 1 && (i + f) % often) continue;
-      this.under[i] = -1;
-      for (let g = 0; g < this.inner.length; g++) { const h = this.inner[g].hash.nearest(x[i * 3], x[i * 3 + 1], x[i * 3 + 2]); if (h >= 0) { this.under[i] = h; (this.underOf ||= new Uint8Array(n))[i] = g; } }
-    }
+    this.seen = (this.seen || 0) + 1; this.inner.forEach((g, k) => K.seek_under(n, x.at, this.under.at, this.underOf.at, f, often, g.hash.at, k, this.seen === 1 ? 1 : 0));
     // And the other way about: which point of the layer above lies over this one?
-    this.cap = world.above(this); if (this.cap !== this.lastCap) { this.lastCap = this.cap; this.over.fill(-1); this.capped = 0; }
+    this.cap = world.above(this); if (this.cap !== this.lastCap || this.capCover !== this.cap?.cover) { this.lastCap = this.cap; this.capCover = this.cap?.cover; this.over.fill(-1); this.capped = 0; if (this.cap) for (let i = 0; i < n; i++) this.may[i] = this.cap.cover[this.tie[i * 3]] > 0.3 ? 1 : 0; }
     this.capped = (this.capped || 0) + 1;
-    if (this.cap) for (let i = 0; i < n; i++) if (this.capped === 1 || (i + f) % often === 0) this.over[i] = this.cap.cover[this.tie[i * 3]] > 0.3 ? this.cap.hash.nearest(x[i * 3], x[i * 3 + 1], x[i * 3 + 2]) : -1;
+    if (this.cap) K.seek_over(n, x.at, this.over.at, this.may.at, f, often, this.cap.hash.at, this.capped === 1 ? 1 : 0);
     this.normals();
+    this.hash.build(); this.hashed = true;
     // Pairs of points on different folds that have come close.
-    const H = (this.hash ||= new Hash(0.034, 14)), S = (this.selfHash ||= new Hash(0.0125, 14)), R = this.shape, pairs = (this.pairs = []);
-    H.build(x);
-    if (f % (world.heavy ? 4 : 2)) { this.pairs = this.lastPairs || []; return; }
-    S.build(x);
-    const c = S.cell;
-    for (let i = 0; i < n; i++) {
-      const X = Math.floor(x[i * 3] / c), Y = Math.floor(x[i * 3 + 1] / c), Z = Math.floor(x[i * 3 + 2] / c);
-      for (let a = 0; a < 2; a++) for (let b = -1; b < 2; b++) for (let d = -1; d < 2; d++) {
-        const h = S.key(X + a, Y + b, Z + d);
-        for (let q = S.start[h]; q < S.start[h + 1]; q++) {
-          const j = S.items[q];
-          if (j <= i && a === 0) { if (j === i || b < 0 || (b === 0 && d <= 0)) continue; }
-          const dx = x[i * 3] - x[j * 3], dy = x[i * 3 + 1] - x[j * 3 + 1], dz = x[i * 3 + 2] - x[j * 3 + 2];
-          if (dx * dx + dy * dy + dz * dz > 0.000144) continue;
-          const rx = R[i * 3] - R[j * 3], ry = R[i * 3 + 1] - R[j * 3 + 1], rz = R[i * 3 + 2] - R[j * 3 + 2];
-          if (rx * rx + ry * ry + rz * rz > 0.0009) pairs.push(i, j);
-        }
-      }
-    }
-    this.lastPairs = pairs;
+    if (f % ((world.lean ? 8 : world.heavy ? 4 : 2) >> each || 1)) return;
+    this.selfHash.build(); this.paired = K.close(n, this.selfHash.at, x.at, this.form.at, this.pairs.at, this.most);
   }
 
   step(world) {
     if (this.asleep) return;
     this.moved = true;
-    this.look(world);
-    const { x, prev, v, n, nor, ea, eb, el, diag, bi, bk, br, soft, near, under, pins, anchor, reach, target, hangs, fabric: F } = this, pin = this.mesh.pin;
-    const body = world.collider, bp = body.p, bn = body.n, SUB = world.heavy ? 8 : 10, dt = DT / SUB, dt2 = dt * dt;
-    const aS = F.stretch / dt2, aH = F.shear / dt2, aB = F.bend / dt2, { spin: w, turn: aw, wind } = world;
-    const thick = 0.005 + this.layer * 0.002, room = this.mesh.sleeves ? 0.012 : world.sleeves ? 0.018 : 0, hold = world.grab?.id === this.id ? world.grab : null, damp = 1 - (world.settling ? 4 : this.energy < 0.006 ? 4 + this.age / 90 : 0.8 + Math.max(0, this.age - 150) / 25) * dt, limit = 5 * dt;
+    const began = performance.now(); this.look(world); world.looked += performance.now() - began;
+    const { n, x, prev, v, nor, near, hangs, fabric: F, mesh: { pin } } = this, X = x.at, N = nor.at, m = this.ea.length;
+    const body = world.collider, { parts: SUB, rare, whole, time: span } = world, dt = span / SUB, share = whole / SUB, { spin: w, turn: aw, wind } = world; this.suit(share);
+    const along = 1 / (2 + F.stretch / dt ** 2), across = 1 / (2 + F.shear / dt ** 2), limp = F.bend / (dt * rare) ** 2; // how readily links and folds are put right depends on how small the steps are
+    const thick = 0.005 + this.layer * 0.002, room = this.mesh.sleeves ? 0.012 : world.sleeves ? 0.018 : 0, hold = world.grab?.id === this.id ? world.grab : null, damp = Math.max(0, 1 - (world.settling ? 4 : this.energy < 0.006 ? 4 + this.age / 90 : 0.8 + Math.max(0, this.age - 150) / 25) * dt);
     // While spinning and falling back after, layers push firmly and along the smoother outer cloth. At rest that
     // would make them tremble, so there they push gently, along the cloth beneath.
-    const fast = world.firm > 0, ground = 0.004 + (world.floor || 0);
-    let energy = 0; const gate = this.gateWas;
+    const fast = world.firm > 0 ? 1 : 0, ground = 0.004 + (world.floor || 0), often = rare > 1 ? 2 : 4, homing = world.homing && 1 - (1 - world.homing) ** share;
+    const light = Math.min(1, SUB / world.frames / 7); // with very few steps its own weight would stretch it, sleeves most of all, and its length is seen to twice over
+    let energy = 0; const gate = this.gateWas, quick = Math.abs(w) > 1 || world.grab; if (this.mesh.open) body.span(); if (homing && this.rested) this.rest4.set(this.rested);
     for (let s = 0; s < SUB; s++) {
-      for (let i = 0; i < n; i++) {
-        const o = i * 3, X = x[o], Z = x[o + 2];
-        let vx = v[o], vy = v[o + 1], vz = v[o + 2];
-        // Air pushes on cloth face on, hardly at all edge on.
-        const rx = -w * Z + wind[0] - vx, ry = wind[1] - vy, rz = w * X + wind[2] - vz, nx = nor[o], ny = nor[o + 1], nz = nor[o + 2];
-        const push = Math.max(-60, Math.min(60, (rx * nx + ry * ny + rz * nz) * F.drag * 2.2));
-        vx = (vx + dt * (w * w * X - 2 * w * vz - aw * Z + push * nx)) * damp;
-        vy = (vy + dt * (-9.81 * F.weight + push * ny)) * damp;
-        vz = (vz + dt * (w * w * Z + 2 * w * vx + aw * X + push * nz)) * damp;
-        prev[o] = X; prev[o + 1] = x[o + 1]; prev[o + 2] = Z;
-        x[o] = X + vx * dt; x[o + 1] += vy * dt; x[o + 2] = Z + vz * dt;
+      K.move(n, X, v.at, prev.at, N, dt, damp, F.drag * 2.2, 9.81 * F.weight * light, w, aw, ...wind);
+      const full = (s + 1) % rare === 0 || s === SUB - 1, feel = full || (quick && s % 2 === 1), turn = Math.floor(s / rare); // what is dear is done every few steps when time is short, but skin is felt for at every second one where cloth moves fast
+      for (let k = SUB / world.frames < 6 ? 2 : 1; k; k--) K.edges(this.links_.at, m, X, along, across - along);
+      if (full) K.bends(this.folds.at, this.soft.length, X, prev.at, 1 - 1 / rare, limp); // skipping any sets cloth trembling that is nearly at rest
+      if (!world.loose) K.tethers(n, X, this.tied.at);
+      K.pins(this.held.at, this.pins.length, X, this.target.at);
+      if (homing) K.home(n, X, this.rested ? this.rest4.at : this.target.at, homing);
+      if (hold) for (const [i, k, ...d] of hold.points) for (let a = 0; a < 3; a++) x[i * 4 + a] += clampTo(hold.at[a] + d[a] - x[i * 4 + a]) * k;
+      if (!feel) { K.speed(n, X, prev.at, v.at, 1 / dt); continue; }
+      if (full && turn % often === 0) K.apart(this.pairs.at, this.paired, X);
+      if (full && (rare > 1 || s % 2 === 0)) {
+        this.inner.forEach((g, k) => K.over_it(n, X, N, this.under.at, this.underOf.at, k, g.x.at, g.nor.at, g.edge.at, fast, g.asleep ? 0 : 0.25));
+        if (this.cap) K.under_it(n, X, this.over.at, this.cap.x.at, this.cap.nor.at, this.cap.edge.at, fast, fast ? 0.05 : 0.03, fast ? 0.6 : 0.35);
+        if (world.guard) for (const g of world.guard) K.arm(n, X, hangs.at, ...g.a, g.dx, g.dy, g.b[2] - g.a[2], g.len2, g.nx, g.ny, g.deep + room, g.wide + room, Math.min(g.a[1], g.b[1]) - 0.02, Math.max(g.a[1], g.b[1]) + 0.02);
+        if (this.mesh.open) K.web(n, X, body.web.at, body.levels - 1.001, thick);
       }
-      const m = ea.length;
-      for (let e = 0; e < m; e++) { // always top to bottom: alternating makes the cloth tremble
-        const a = ea[e] * 3, b = eb[e] * 3, dx = x[a] - x[b], dy = x[a + 1] - x[b + 1], dz = x[a + 2] - x[b + 2], l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-9;
-        const c = l - el[e], k = c / l / (2 + (diag[e] ? aH : aS));
-        x[a] -= dx * k; x[a + 1] -= dy * k; x[a + 2] -= dz * k; x[b] += dx * k; x[b + 1] += dy * k; x[b + 2] += dz * k;
-      }
-      for (let e = 0; e < bi.length; e += 4) { // every step: skipping any sets the cloth trembling
-        const a = bi[e] * 3, b = bi[e + 1] * 3, c = bi[e + 2] * 3, d = bi[e + 3] * 3, ka = bk[e], kb = bk[e + 1], kc = bk[e + 2], kd = bk[e + 3], z = 1 / (1 + aB * soft[e >> 2]), r = br[e >> 2];
-        // This sum always points out of the fold, so its length is how sharp the fold is.
-        const cx = ka * x[a] + kb * x[b] + kc * x[c] + kd * x[d], cy = ka * x[a + 1] + kb * x[b + 1] + kc * x[c + 1] + kd * x[d + 1], cz = ka * x[a + 2] + kb * x[b + 2] + kc * x[c + 2] + kd * x[d + 2];
-        const l = Math.sqrt(cx * cx + cy * cy + cz * cz);
-        if (l < 1e-7) continue;
-        const q = ((l - r) / l) * z, X = cx * q, Y = cy * q, Z = cz * q;
-        x[a] -= ka * X; x[a + 1] -= ka * Y; x[a + 2] -= ka * Z; x[b] -= kb * X; x[b + 1] -= kb * Y; x[b + 2] -= kb * Z;
-        x[c] -= kc * X; x[c + 1] -= kc * Y; x[c + 2] -= kc * Z; x[d] -= kd * X; x[d + 1] -= kd * Y; x[d + 2] -= kd * Z;
-      }
-      if (!world.loose) for (let i = 0; i < n; i++) {
-        const a = anchor[i] * 3; if (a < 0) continue;
-        const o = i * 3, dx = x[o] - x[a], dy = x[o + 1] - x[a + 1], dz = x[o + 2] - x[a + 2], d2 = dx * dx + dy * dy + dz * dz, r = reach[i];
-        if (d2 <= r * r) continue;
-        const k = 1 - r / Math.sqrt(d2);
-        x[o] -= dx * k; x[o + 1] -= dy * k; x[o + 2] -= dz * k;
-      }
-      for (const i of pins) { const k = pin[i], o = i * 3; x[o] += (target[o] - x[o]) * k; x[o + 1] += (target[o + 1] - x[o + 1]) * k; x[o + 2] += (target[o + 2] - x[o + 2]) * k; }
-      if (world.homing) { const k = world.homing, to = this.rested || target; for (let i = 0; i < n * 3; i++) x[i] += (to[i] - x[i]) * k; }
-      if (hold) for (const [i, k, dx, dy, dz] of hold.points) { const o = i * 3; x[o] += clampTo(hold.at[0] + dx - x[o]) * k; x[o + 1] += clampTo(hold.at[1] + dy - x[o + 1]) * k; x[o + 2] += clampTo(hold.at[2] + dz - x[o + 2]) * k; }
-      if (s % 4 === 0) {
-        const pr = this.pairs;
-        for (let q = 0; q < pr.length; q += 2) {
-          const a = pr[q] * 3, b = pr[q + 1] * 3, dx = x[a] - x[b], dy = x[a + 1] - x[b + 1], dz = x[a + 2] - x[b + 2], d2 = dx * dx + dy * dy + dz * dz;
-          if (d2 > 0.000081 || d2 < 1e-12) continue;
-          const l = Math.sqrt(d2), k = ((0.009 - l) / l) * 0.25;
-          x[a] += dx * k; x[a + 1] += dy * k; x[a + 2] += dz * k; x[b] -= dx * k; x[b + 1] -= dy * k; x[b + 2] -= dz * k;
-        }
-      }
-      if (this.inner.length && s % 2 === 0) for (let i = 0; i < n; i++) {
-        if (under[i] < 0) continue;
-        const g = this.inner[this.underOf[i]], h = under[i] * 3, o = i * 3, gx = g.x, N = fast ? nor : g.nor, q = fast ? o : h, nx = N[q], ny = N[q + 1], nz = N[q + 2];
-        const dx = x[o] - gx[h], dy = x[o + 1] - gx[h + 1], dz = x[o + 2] - gx[h + 2], d = dx * nx + dy * ny + dz * nz;
-        if (d > 0.0068 || d < -0.03) continue;
-        if (g.rim[under[i]] && dx * dx + dy * dy + dz * dz - d * d > 0.0001) continue; // past its hem
-        const c = 0.0068 - d, a = c * 0.7, b = g.asleep ? 0 : c * 0.25;
-        x[o] += nx * a; x[o + 1] += ny * a; x[o + 2] += nz * a;
-        gx[h] -= nx * b; gx[h + 1] -= ny * b; gx[h + 2] -= nz * b;
-      }
-      if (this.cap && s % 2 === 0) for (let i = 0; i < n; i++) {
-        const h = this.over[i] * 3, o = i * 3; if (h < 0 || (!fast && this.cap.rim[h / 3])) continue;
-        const gx = this.cap.x, gn = this.cap.nor, dx = x[o] - gx[h], dy = x[o + 1] - gx[h + 1], dz = x[o + 2] - gx[h + 2], d = dx * gn[h] + dy * gn[h + 1] + dz * gn[h + 2];
-        if (d < -0.004 || d > (fast ? 0.05 : 0.03)) continue;
-        if (this.cap.rim[h / 3] && dx * dx + dy * dy + dz * dz - d * d > 0.0002) continue; // past its hem
-        const c = (d + 0.004) * (fast ? 0.6 : 0.35); x[o] -= gn[h] * c; x[o + 1] -= gn[h + 1] * c; x[o + 2] -= gn[h + 2] * c;
-      }
-      // Hands and forearms stay outside skirts and hems, so nothing can hook over them.
-      if (world.guard && s % 2 === 0) for (const g of world.guard) {
-        const deep = g.deep + room, wide = g.wide + room, y0 = Math.min(g.a[1], g.b[1]) - 0.02, y1 = Math.max(g.a[1], g.b[1]) + 0.02;
-        for (let o = 0, i = 0; i < n; i++, o += 3) {
-          if (!hangs[i] || x[o + 1] < y0 || x[o + 1] > y1) continue;
-          const side = x[o] < 0 ? -1 : 1, px = x[o] * side - g.a[0], py = x[o + 1] - g.a[1], t = (px * g.dx + py * g.dy) / g.len2;
-          if (t < 0 || t > 1) continue;
-          const z = (x[o + 2] - g.a[2] - (g.b[2] - g.a[2]) * t) / wide;
-          if (z > 1 || z < -1) continue;
-          const c = deep * Math.sqrt(1 - z * z) - ((px - g.dx * t) * g.nx + (py - g.dy * t) * g.ny);
-          if (c <= 0) continue;
-          const k = c > 0.004 ? 0.004 : c;
-          x[o] += g.nx * k * side; x[o + 1] += g.ny * k;
-        }
-      }
-      if (this.mesh.open && s % 2 === 0) {
-        const W = body.web, top = body.levels - 1.001;
-        for (let i = 0, o = 0; i < n; i++, o += 3) {
-          const h = x[o + 1] / 0.02; if (h > top + 2 || h < 0) continue;
-          const l = Math.min(h, top), a = (l | 0) * 8, f = l - (l | 0), at = (k) => W[a + k] + (W[a + k + 8] - W[a + k]) * f, X = x[o], Z = x[o + 2];
-          const ax = at(0), bx = at(2), cx = at(4), dx = at(6); if (X < Math.min(ax, cx) || X > Math.max(bx, dx)) continue;
-          const front = at(1) + (at(3) - at(1)) * Math.min(1, Math.max(0, (X - ax) / (bx - ax || 1))) + thick, back = at(5) + (at(7) - at(5)) * Math.min(1, Math.max(0, (X - cx) / (dx - cx || 1))) - thick, fade = 1 - Math.max(0, h - top) / 2;
-          if (Z * 2 > front + back) { if (Z < front && X > ax && X < bx) x[o + 2] += Math.min(0.004, (front - Z) * 0.5) * fade; } else if (Z > back && X > cx && X < dx) x[o + 2] -= Math.min(0.004, (Z - back) * 0.5) * fade;
-        }
-      }
-      const grip = F.grip, climb = s % 4 === 0, open = this.mesh.open;
-      for (let i = 0; i < n; i++) {
-        const o = i * 3;
-        if (near[i] >= 0) {
-          if (climb) near[i] = body.climb(near[i], x[o], x[o + 1], x[o + 2], hangs[i]);
-          const q = near[i] * 3, nx = bn[q], ny = bn[q + 1], nz = bn[q + 2];
-          const d = (x[o] - bp[q]) * nx + (x[o + 1] - bp[q + 1]) * ny + (x[o + 2] - bp[q + 2]) * nz;
-          // A skirt hangs across the gap between the legs, so the inside of a thigh has no say in where it goes.
-          if (d < thick && d > -0.06 && !(open && nx * (bp[q] < 0 ? -1 : 1) < -0.3)) {
-            const pen = thick - d;
-            x[o] += nx * pen; x[o + 1] += ny * pen; x[o + 2] += nz * pen;
-            let tx = x[o] - prev[o], ty = x[o + 1] - prev[o + 1], tz = x[o + 2] - prev[o + 2];
-            const tn = tx * nx + ty * ny + tz * nz; tx -= tn * nx; ty -= tn * ny; tz -= tn * nz;
-            const t = Math.sqrt(tx * tx + ty * ty + tz * tz), k = t < 1e-9 ? 0 : Math.min(1, (grip * (pen + 1.5e-5)) / t);
-            x[o] -= tx * k; x[o + 1] -= ty * k; x[o + 2] -= tz * k;
-          }
-        }
-        if (gate && this.gated[i] >= 0) { // behind the tongue of a shoe
-          const q = this.gated[i] * 3, P = gate.p, N = gate.n, dx = x[o] - P[q], dy = x[o + 1] - P[q + 1], dz = x[o + 2] - P[q + 2], d = dx * N[q] + dy * N[q + 1] + dz * N[q + 2];
-          if (d < 0.0055 && dx * dx + dy * dy + dz * dz - d * d < 0.0002) { const c = Math.min(0.003, 0.0055 - d); x[o] += N[q] * c; x[o + 1] += N[q + 1] * c; x[o + 2] += N[q + 2] * c; }
-        }
-        if (x[o + 1] < ground) x[o + 1] = ground;
-        for (let a = o; a < o + 3; a++) { let d = x[a] - prev[a]; if (d > limit) d = limit; else if (d < -limit) d = -limit; else if (d !== d) { x[a] = target[a]; d = 0; } v[a] = d / dt; if (d === limit || d === -limit) x[a] = prev[a] + d; }
-      }
+      energy = K.touch(n, X, prev.at, v.at, this.target.at, near.at, hangs.at, body.P.at, body.N.at, body.B.at, body.start.at, body.list.at, rare > 1 || s % often === 0 ? 1 : 0, this.mesh.open ? 1 : 0, thick, F.grip, ground, dt, gate ? this.gated.at : 0, gate ? gate.P : 0, gate ? gate.N : 0, rare);
     }
-    for (let i = 0; i < v.length; i++) energy += v[i] * v[i];
     this.energy = energy / n;
     // Let settled cloth rest, even if a fold somewhere is still fidgeting.
-    const stirred = hold || world.gust || Math.abs(w) > 0.05;
-    this.calm = this.energy < 0.0012 && !stirred ? this.calm + 1 : 0;
-    this.age = stirred ? 0 : this.age + 1;
+    const stirred = hold || world.gust || Math.abs(w) > 0.05, t = world.frames;
+    this.calm = this.energy < 0.0012 && !stirred ? this.calm + t : 0;
+    this.age = stirred ? 0 : this.age + t;
     this.asleep = this.calm > 40 || (this.age > 240 && this.energy < 0.05) || this.age > 400;
   }
 }
+const four = (a, out) => { for (let i = 0, o = 0; i < a.length; i += 3, o += 4) { out[o] = a[i]; out[o + 1] = a[i + 1]; out[o + 2] = a[i + 2]; } return out; };
 const clampTo = (d) => (d > 0.02 ? 0.02 : d < -0.02 ? -0.02 : d);
 
 export class World {
-  constructor() { this.garments = new Map(); this.spin = 0; this.turn = 0; this.wind = [0, 0, 0]; this.gust = 0; this.time = 0; }
+  constructor() { this.garments = new Map(); this.spin = 0; this.turn = 0; this.wind = [0, 0, 0]; this.gust = 0; this.clock = 0; }
   list() { return [...this.garments.values()].sort((a, b) => a.layer - b.layer); }
-  below(g) { return this.list().filter((q) => q.layer < g.layer && q.hash); }
-  above(g) { return this.list().find((q) => q.layer > g.layer && q.hash && q.cover) || null; }
+  below(g) { return this.list().filter((q) => q.layer < g.layer && q.hashed); }
+  above(g) { return this.list().find((q) => q.layer > g.layer && q.hashed && q.cover) || null; }
   forget() { for (const g of this.garments.values()) g.rested = null; }
+  /** Take a piece off, or its old cut. */
+  remove(id) { this.garments.get(id)?.free(); this.garments.delete(id); }
   wakeAll() { for (const g of this.garments.values()) g.wake(); }
   still() { return !this.grab && !this.gust && Math.abs(this.spin) < 0.01 && this.list().every((g) => g.asleep); }
-  step() {
-    this.time += DT;
-    this.firm = Math.abs(this.spin) > 1 || (this.grab && this.garments.size > 1) ? 150 : Math.max(0, (this.firm || 0) - 1);
+  /** How many small steps a sixtieth of a second is made of when there is all the time in the world. */
+  get full() { return this.list().reduce((s, g) => s + (g.asleep ? 0 : g.n), 0) > 5500 ? 8 : 10; }
+  /** Whether the last bit of settling is going on that decides how cloth will hang from now on, which should look the same on every device. */
+  get careful() { return !this.gust && !this.grab && Math.abs(this.spin) < 0.05 && this.list().every((g) => g.asleep || (!g.rested && g.energy < 0.01)); }
+  /** Go on by so many sixtieths of a second, in `parts` small steps, or as many as is best, with folds and what is near seen to at every `rare` one. */
+  step(frames = 1, parts = 0, rare = 1) {
+    this.rare = rare; this.looked = 0; // ms spent on seeing what is near
+    this.whole = this.full; this.parts = parts || this.whole * frames; this.whole *= frames; this.lean = rare > 2 || this.parts < this.whole * 0.6; this.frames = frames; // on a slow device, nearby things are looked for less often too
+    this.time = DT * frames; this.clock += this.time;
+    this.firm = Math.abs(this.spin) > 1 || (this.grab && this.garments.size > 1) ? 150 : Math.max(0, (this.firm || 0) - frames);
     if (this.gust) {
-      const t = this.time, s = this.gust * (1 + 0.45 * Math.sin(t * 1.7) + 0.3 * Math.sin(t * 4.1 + 1)), a = this.windAngle - (this.heading || 0) + 0.25 * Math.sin(t * 0.6);
+      const t = this.clock, s = this.gust * (1 + 0.45 * Math.sin(t * 1.7) + 0.3 * Math.sin(t * 4.1 + 1)), a = this.windAngle - (this.heading || 0) + 0.25 * Math.sin(t * 0.6);
       this.wind = [Math.sin(a) * s, 0.06 * s * Math.sin(t * 2.3), Math.cos(a) * s];
     } else this.wind = [0, 0, 0];
     const all = this.list();
-    this.heavy = all.reduce((s, g) => s + (g.asleep ? 0 : g.n), 0) > 5500;
+    this.heavy = this.full < 10;
     // After spinning or wind, cloth is drawn back to the way it last hung, so that layers
-    // always end up in the right order. If it had not settled yet, it is hung afresh.
-    if (Math.abs(this.spin) > 0.3 || this.gust) { this.shaken = true; this.home = 0; } else if (this.grab) this.shaken = false;
-    else if (this.shaken) this.home++;
+    // always end up in the right order. If it was still on the move, it is hung afresh.
+    if (Math.abs(this.spin) > 0.3 || this.gust) { if (!this.shaken) for (const g of all) if (!g.rested && g.energy < 0.03) g.rested = g.x.slice(); this.shaken = true; this.home = 0; } else if (this.grab) this.shaken = false;
+    else if (this.shaken) this.home += frames;
     const known = all.every((g) => g.rested);
     this.homing = this.shaken && this.home > 15 && (known || this.home < 75) ? Math.min(0.06, (this.home - 15) * 0.0015) : 0;
     this.top = Math.max(...all.map((g) => g.layer));

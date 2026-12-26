@@ -255,13 +255,11 @@ export class Stage {
     this.controls.update();
     if (this.spin) { this.spin *= Math.exp(-0.55 * dt); if (Math.abs(this.spin) < 0.02) this.spin = 0; }
     if (this.spin) { this.turntable.rotation.y += this.spin * dt; this.invalidate(); }
-    this.onstep?.(dt);
     for (const m of [...this.making.keys()]) if (this.done(m)) this.invalidate();
-    this.keepUp(gone, this.dirty); if (!this.dirty) return;
-    this.dirty = false;
-    this.camera.updateMatrixWorld();
-    this.onframe?.(); // lays out the lines, so it has to know where the camera is now
-    this.draw();
+    // What moves is worked out after each picture for the next one, and a body isn't shown before the clothes that go with it.
+    if (this.between?.going) this.invalidate();
+    if (!this.hold?.()) { this.keepUp(gone, this.dirty); if (this.dirty) { this.dirty = false; this.camera.updateMatrixWorld(); this.onframe?.(); const back = this.between?.show(now); this.draw(); back?.(); } } // `onframe` lays out the lines, so it has to know where the camera is now
+    this.onstep?.(dt);
   }
 
   /** A picture of the studio as it stands, on its plain backdrop. */

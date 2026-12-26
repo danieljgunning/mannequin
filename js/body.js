@@ -2,6 +2,7 @@
 // the shoulders, then smoothed with one round of Catmull-Clark subdivision.
 // Metres, facing +z, soles at y = 0, +x on the viewer's right.
 import { vertexNormals } from './cloth/smooth.js';
+import { K, Block } from './cloth/heap.js';
 
 export const BODY_DEFAULT = {
   form: 0, height: 172, weight: 0, muscle: 0,
@@ -191,7 +192,7 @@ export class BodyModel {
     this.top = top - low;
     this.jointNames.forEach((n, i) => { const o = (this.coarseCount + i) * 3; this.joints[n] = [P[o], P[o + 1], P[o + 2]]; });
     this.partLegs(P);
-    this.subdivide(P, this.positions);
+    this.subdivide(P, this.positions); this.shaped = (this.shaped || 0) + 1;
     this.drawCrease(); this.drawUnder(b.form);
     this.joints.crotch = [...this.positions.subarray(this.crotchAt * 3, this.crotchAt * 3 + 3)]; // goes with the joints to the tailor
     this.angle = this.clear(HANG);
@@ -349,40 +350,32 @@ export function calmed(body, rest, joints) {
   }
   return out;
 }
-/** Even out which way the skin faces there, so the light runs over it without a line. */
-export function calm(body, N) {
-  const { index: I } = body, k = body.calmed;
-  if (!body.quiet) {
-    const near = new Map(); for (let t = 0; t < I.length; t += 3) for (let e = 0; e < 3; e++) { const a = I[t + e]; if (k[a] < 0.02) continue; if (!near.has(a)) near.set(a, new Set()); near.get(a).add(I[t + (e + 1) % 3]).add(I[t + (e + 2) % 3]); }
-    const start = [0], to = []; for (const s of near.values()) { to.push(...s); start.push(to.length); }
-    body.quiet = { who: Uint32Array.from(near.keys()), start: Uint32Array.from(start), to: Uint32Array.from(to), next: new Float32Array(near.size * 3) };
+/** What has to be worked out over the whole skin for every picture while she moves, done by the fast sums (tools/cloth.py) in lists of their own. */
+export class Skin {
+  constructor(body) {
+    const { index: I, count: n, calmed: k } = (this.body = body), near = new Map(); for (let t = 0; t < I.length; t += 3) for (let e = 0; e < 3; e++) { const a = I[t + e]; if (k[a] < 0.02) continue; if (!near.has(a)) near.set(a, new Set()); near.get(a).add(I[t + (e + 1) % 3]).add(I[t + (e + 2) % 3]); }
+    const start = [0], to = []; for (const s of near.values()) { for (const v of s) to.push(v * 16); start.push(to.length); }
+    const m = new Block(n * 128 + I.length * 4 + to.length * 4 + near.size * 32 + 4000), list = (a) => { const o = m.i32(a.length); o.set(a); return o; };
+    this.stood = m.points(n); this.at = m.points(n); this.faces = m.points(n); this.raw = m.points(n); this.out = m.f32(n * 3 + 1); this.next = m.points(near.size); this.creased = m.f32(n); this.much = m.f32(n); this.much.set(k);
+    this.tris = list(I.map((v) => v * 16)); this.who = list(Array.from(near.keys(), (v) => v * 16)); this.start = list(start); this.to = list(to);
   }
-  const { who, start, to, next } = body.quiet;
-  for (let t = 0; t < 14; t++) {
-    for (let i = 0; i < who.length; i++) {
-      const v = who[i] * 3, w = 0.75 * k[who[i]]; let x = 0, y = 0, z = 0; for (let e = start[i]; e < start[i + 1]; e++) { const o = to[e] * 3; x += N[o]; y += N[o + 1]; z += N[o + 2]; }
-      const n = start[i + 1] - start[i]; next[i * 3] = N[v] * (1 - w) + (x / n) * w; next[i * 3 + 1] = N[v + 1] * (1 - w) + (y / n) * w; next[i * 3 + 2] = N[v + 2] * (1 - w) + (z / n) * w;
-    }
-    for (let i = 0; i < who.length; i++) for (let a = 0; a < 3; a++) N[who[i] * 3 + a] = next[i * 3 + a];
+  /** Even out which way the skin faces round the neck and armpits, so the light runs over it without a line. */
+  calm() { const { faces, who, start, to, next, much } = this; K.calm(faces.at, who.at, who.length, start.at, to.at, next.at, much.at, this.rounds); }
+  face(p) { K.facing(p.at, this.body.count, this.tris.at, this.tris.length / 3, this.faces.at); }
+  give(a, to) { const { out, body: { count: n } } = this; K.pack(a.at, out.at, n); to.set(out.subarray(0, n * 3)); }
+  take(a, to) { const { out, body: { count: n } } = this; out.set(a); K.unpack(out.at, to.at, n); }
+  /** Which way every point of a skin faces. */
+  normals(P, N) { this.take(P, this.at); this.face(this.at); this.give(this.faces, N); return N; }
+  /** The standing body as it is shown, in a pose if there is one. That can fold the skin through itself at the neck and armpits, and there it is relaxed,
+   *  found by how far it faces from the even skin round it. While she moves it is evened out less on a device that finds that hard. */
+  show(poser, moving) {
+    const t = performance.now(); this.rounds = moving && this.took > 2.2 ? 5 : 14; this.lay(poser); const took = (performance.now() - t) * (this.rounds < 14 ? 2 : 1); this.took = (this.took ?? 3) * 0.7 + took * 0.3;
   }
-  for (const v of who) { const o = v * 3, l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1; N[o] /= l; N[o + 1] /= l; N[o + 2] /= l; }
-  return N;
-}
-/** A bent pose can fold the skin through itself at the neck and armpits. Relax it there, found by how far it faces from the even skin round it. */
-export function unfold(body, P, raw, even) {
-  const { who, start, to, next } = body.quiet, n = who.length, w = body.creased ??= new Float32Array(body.count), was = new Float32Array(n); let any = false;
-  for (let i = 0; i < n; i++) { const o = who[i] * 3, d = 1 - raw[o] * even[o] - raw[o + 1] * even[o + 1] - raw[o + 2] * even[o + 2], t = clamp((d - 0.12) / 0.25, 0, 1); w[who[i]] = t * body.calmed[who[i]]; if (t > 0) any = true; }
-  if (!any) return false;
-  for (let t = 0; t < 5; t++) {
-    for (let i = 0; i < n; i++) { let s = w[who[i]]; for (let e = start[i]; e < start[i + 1]; e++) s = Math.max(s, w[to[e]] * 0.85); was[i] = s; }
-    for (let i = 0; i < n; i++) w[who[i]] = was[i];
+  lay(poser) {
+    const { body, stood, at, faces, raw, who, start, to, next, much, creased } = this, n = body.count;
+    if (!poser.on) { body.shown.set(body.posed); this.take(body.normals, faces); this.calm(); this.give(faces, body.shownNormals); return; }
+    this.take(body.posed, stood); K.carried(n, poser.turns.at, stood.at, at.at); this.face(at); K.copy(faces.at, raw.at, n); this.calm();
+    if (K.unfold(at.at, raw.at, faces.at, who.at, who.length, start.at, to.at, next.at, much.at, creased.at, this.rounds < 14 ? 12 : 24)) { this.face(at); this.calm(); }
+    this.give(at, body.shown); this.give(faces, body.shownNormals);
   }
-  for (let t = 0; t < 24; t++) {
-    for (let i = 0; i < n; i++) {
-      const v = who[i], o = v * 3, k = 0.7 * w[v]; if (k < 0.01) continue; let x = 0, y = 0, z = 0; for (let e = start[i]; e < start[i + 1]; e++) { const q = to[e] * 3; x += P[q]; y += P[q + 1]; z += P[q + 2]; }
-      const m = start[i + 1] - start[i]; next[i * 3] = P[o] + k * (x / m - P[o]); next[i * 3 + 1] = P[o + 1] + k * (y / m - P[o + 1]); next[i * 3 + 2] = P[o + 2] + k * (z / m - P[o + 2]);
-    }
-    for (let i = 0; i < n; i++) if (0.7 * w[who[i]] >= 0.01) for (let a = 0; a < 3; a++) P[who[i] * 3 + a] = next[i * 3 + a];
-  }
-  return true;
 }

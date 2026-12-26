@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { dye } from './skin.js';
 import { ACROSS, fabric } from './fabric.js';
 import { gloom } from './cords.js';
-import { clamp, mix, step, sin, cos, abs, min, max, hypot, sqrt, PI, TAU } from './shoes.js';
+import { K, Block } from './cloth/heap.js';
+import { clamp, mix, step, sin, cos, abs, min, max, hypot, PI, TAU } from './shoes.js';
 
 const rnd = (a, b = 0) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 const wave = (x, y) => { const i = Math.floor(x), j = Math.floor(y), s = (t) => t * t * (3 - 2 * t), f = s(x - i), g = s(y - j); return mix(mix(rnd(i, j), rnd(i + 1, j), f), mix(rnd(i, j + 1), rnd(i + 1, j + 1), f), g); };
@@ -146,28 +147,20 @@ export class Shreds {
 
   /** Lay them on the cloth as it is now. Pulled out straighter than the folds beneath, as they hang free of them, but never into them. */
   fit(P, N) {
-    const { runs, count: S, who, share, local: L, from, dim, width } = this, B = (this.base ||= new Float32Array(S * 3)), U = (this.up ||= new Float32Array(S * 3)), A = (this.free ||= new Float32Array(S * 3)), F = (this.frame ||= new Float32Array(S * 6)), { position, normal } = this.mesh.geometry.attributes, p = position.array, q = normal.array, shade = this.shade.geometry.attributes.position, d = shade.array;
-    for (let s = 0; s < S; s++) for (let a = 0; a < 3; a++) { let x = 0, n = 0; for (let k = 0; k < 3; k++) { const v = who[s * 3 + k] * 3 + a, w = share[s * 3 + k]; x += P[v] * w; n += N[v] * w; } B[s * 3 + a] = A[s * 3 + a] = x; U[s * 3 + a] = n; }
-    for (const { at, spots, thread } of runs) {
-      const a = at * 3, b = (at + spots.length - 1) * 3;
-      for (let t = 0; t < (thread ? 2 : 7); t++) for (const X of [A, U]) { let x = X[a], y = X[a + 1], z = X[a + 2]; for (let i = a + 3; i < b; i += 3) { const u = X[i], v = X[i + 1], w = X[i + 2]; X[i] = (x + 2 * u + X[i + 3]) / 4; X[i + 1] = (y + 2 * v + X[i + 4]) / 4; X[i + 2] = (z + 2 * w + X[i + 5]) / 4; x = u; y = v; z = w; } }
-      for (let i = a; i <= b; i += 3) {
-        const l = 1 / (sqrt(U[i] ** 2 + U[i + 1] ** 2 + U[i + 2] ** 2) || 1), ux = (U[i] *= l), uy = (U[i + 1] *= l), uz = (U[i + 2] *= l), h = (B[i] - A[i]) * ux + (B[i + 1] - A[i + 1]) * uy + (B[i + 2] - A[i + 2]) * uz; if (h > 0) { A[i] += ux * h; A[i + 1] += uy * h; A[i + 2] += uz * h; }
-      }
-      for (let i = a; i <= b; i += 3) {
-        const e = max(a, i - 3), f = min(b, i + 3); let tx = A[f] - A[e], ty = A[f + 1] - A[e + 1], tz = A[f + 2] - A[e + 2], l = 1 / (sqrt(tx * tx + ty * ty + tz * tz) || 1); tx *= l; ty *= l; tz *= l;
-        let ux = U[i], uy = U[i + 1], uz = U[i + 2]; l = ux * tx + uy * ty + uz * tz; ux -= tx * l; uy -= ty * l; uz -= tz * l; l = 1 / (sqrt(ux * ux + uy * uy + uz * uz) || 1); ux *= l; uy *= l; uz *= l;
-        const cx = uy * tz - uz * ty, cy = uz * tx - ux * tz, cz = ux * ty - uy * tx, s = i / 3; F[s * 6] = cx; F[s * 6 + 1] = cy; F[s * 6 + 2] = cz; F[s * 6 + 3] = ux; F[s * 6 + 4] = uy; F[s * 6 + 5] = uz;
-        for (let v = from[s]; v < from[s + 1]; v++) { const c = L[v * 4], h = L[v * 4 + 1], m = L[v * 4 + 2], n = L[v * 4 + 3], o = v * 3; p[o] = A[i] + cx * c + ux * h; p[o + 1] = A[i + 1] + cy * c + uy * h; p[o + 2] = A[i + 2] + cz * c + uz * h; q[o] = cx * m + ux * n; q[o + 1] = cy * m + uy * n; q[o + 2] = cz * m + uz * n; }
-      }
-    }
-    for (let n = 0; n < dim.length; n++) { const s = dim[n], i = s * 3, f = s * 6, w = width[s] * 0.42 + 0.0032; for (let k = 0; k < 5; k++) { const c = (k - 2) * w + 0.0035, o = (n * 5 + k) * 3; for (let a = 0; a < 3; a++) d[o + a] = B[i + a] + F[f + a] * c + F[f + 3 + a] * 0.0018; } }
-    position.needsUpdate = normal.needsUpdate = shade.needsUpdate = true;
+    const { count: S, dim, runs } = this, L = this.lists || this.ready(P.length), { position, normal } = this.mesh.geometry.attributes, shade = this.shade.geometry.attributes.position; L.P.set(P); L.N.set(N);
+    K.laid(S, L.who.at, L.share.at, L.P.at, L.N.at, L.base.at, L.free.at, L.up.at); K.bands(L.runs.at, runs.length, L.base.at, L.free.at, L.up.at, L.frame.at, L.from.at, L.local.at, L.p.at, L.q.at); K.shade(L.dim.at, dim.length, L.width.at, L.base.at, L.frame.at, L.d.at);
+    position.array.set(L.p); normal.array.set(L.q); shade.array.set(L.d); position.needsUpdate = normal.needsUpdate = shade.needsUpdate = true;
+  }
+  /** What that needs, in the fast sums' own memory (tools/cloth.py). */
+  ready(size) {
+    const { count: S, dim, runs, local } = this, n = local.length / 4 * 3, m = (this.block = new Block(S * 128 + local.length * 4 + n * 8 + dim.length * 64 + size * 8 + runs.length * 12 + 2000)), put = (a, list, by = 1) => { for (let i = 0; i < a.length; i++) a[i] = list[i] * by; return a; };
+    return (this.lists = { base: m.points(S), free: m.points(S), up: m.points(S), frame: m.f32(S * 8), who: put(m.i32(S * 3), this.who, 12), share: put(m.f32(S * 3), this.share), from: put(m.i32(S + 1), this.from), width: put(m.f32(S), this.width), dim: put(m.i32(dim.length), dim), local: put(m.f32(local.length), local),
+      runs: put(m.i32(runs.length * 3), runs.flatMap((r) => [r.at * 16, (r.at + r.spots.length - 1) * 16, r.thread ? 2 : 7])), p: m.f32(n), q: m.f32(n), d: m.f32(dim.length * 15), P: m.f32(size), N: m.f32(size), end: m.f32(4) });
   }
   /** Pale cloth is never so dark in the shade as black is. */
   paint({ color }) { dye(this.mesh.material, color, 0.08); const c = this.mesh.material.color; this.shade.material.opacity = mix(1, 0.32, step(0.03, 0.55, 0.3 * c.r + 0.6 * c.g + 0.1 * c.b)); }
   tick() {}
-  bin() { for (const m of this.meshes) { m.geometry.dispose(); m.material.dispose(); } }
+  bin() { this.block?.free(); for (const m of this.meshes) { m.geometry.dispose(); m.material.dispose(); } }
 }
 
 /** Torn denim: washed out to grey on its face, paler where it is worn, with a fringe of its own cross threads along both edges, and threads nearly white. */

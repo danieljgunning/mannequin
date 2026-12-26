@@ -153,4 +153,6 @@ const MADE = {
 
 export class Boots extends Pair {
   constructor(figure) { super(figure, { name: 'boots', make, made: MADE, deep: DEEP, inside: (y) => collar(PI / 2, y) - 0.003 }); }
+  /** The knobs and rings on the outside stand out over less than a centimetre, which is finer than the skin's points, so close jeans need more room there or they come through. */
+  spare(P, N, out) { for (let v = 0; v < out.length; v++) if (out[v]) out[v] += 0.004 * step(0.35, 0.75, N[v * 3] * sign(P[v * 3])) * step(0.025, 0.045, P[v * 3 + 1] / this.k) * step(0.170, 0.140, P[v * 3 + 1] / this.k); }
 }

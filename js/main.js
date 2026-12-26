@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Stage, MOODS } from './stage.js';
 import { BodyModel } from './body.js';
 import { Figure } from './figure.js';
+import { ready as sums } from './cloth/heap.js';
 import { Wardrobe, CATALOG, clothWorker } from './clothes.js';
 import { Tattoos, ART } from './tattoos.js';
 import { FLASH, LETTERING, flashArt, textArt, imageArt, importImage } from './flash.js';
@@ -540,14 +541,14 @@ async function start() {
   const body = BodyModel.load(new URL('../assets/body.bin', import.meta.url)), worker = clothWorker(), sent = await visit(); if (sent) { note(); look = sent; note(); save(); }
   for (const { source: s } of look.tattoos) if (s.type === 'flash') flashArt(s.id);
   try { stage = new Stage($('stage')); } catch (e) { e.words = 'This browser can’t show 3D just now. Turn on graphics acceleration in its settings, or try another browser.'; throw e; } // while those load
-  const model = await body; if (!model.knows(look.body)) await model.whole;
+  const [model] = await Promise.all([body, sums]); if (!model.knows(look.body)) await model.whole;
   man = new Figure(stage, model); bikini = new Bikini(man); footwear = { boots: new Boots(man), loafers: new Loafers(man), runners: new Runners(man), zips: new Zips(man), socks: new Socks(man), hightops: new HighTops(man), mask: new Mask(man), balaclava: new Mask(man) }; // and what goes on the head
   restJoints = structuredClone(model.joints);
   tattoos = new Tattoos(man);
   wardrobe = new Wardrobe(stage, man, worker);
   wardrobe.onfail = () => toast('The clothes stopped working. Reload the page to try again.');
   wardrobe.onworn = dressed;
-  stage.onstep = (dt) => { if (man.move) wardrobe.reshape(); man.tick(); wardrobe.tick(dt, stage.spin); };
+  stage.onstep = (dt) => wardrobe.tick(dt, stage.spin); stage.hold = () => wardrobe.late(); stage.between = wardrobe.between;
   $('poses').append(...Object.entries(POSES).map(([k, p]) => h('button', { type: 'button', 'data-pose': k, onclick: () => { if (look.pose === k) return; pose(k); wardrobe.reshape(); lookFrom(p.view); save(); } }, p.name)));
   stage.onframe = () => { root.classList.toggle('near', stage.camera.position.distanceTo(stage.controls.target) < 3.1 * stage.bodyScale); place(); };
   await Promise.all([stance(look.pose, look.body.form).hips && man.poser.ready(), ...on().map((k) => footwear[k]?.ready(false))]); // before trousers are cut to fall over them

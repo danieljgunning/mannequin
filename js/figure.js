@@ -1,9 +1,11 @@
 // The mannequin on the turntable: skin, live measurements and the tape measure.
 import * as THREE from 'three';
-import { BODY_DEFAULT, calm, calmed, unfold } from './body.js';
-import { vertexNormals } from './cloth/smooth.js';
+import { BODY_DEFAULT, Skin, calmed } from './body.js';
 import { skinMaterial, tuckedDepth } from './skin.js';
 import { Poser, stance } from './pose.js';
+
+/** Room enough for her and all that she can wear, so that it needn't be measured for every picture. */
+export const ROUND = new THREE.Sphere(new THREE.Vector3(0, 1, 0), 2);
 
 function hull(pts) {
   pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -22,7 +24,7 @@ export class Figure {
     body.shape(BODY_DEFAULT);
     this.rest = body.positions.slice();
     this.restNormals = body.normals.slice();
-    this.restJoints = structuredClone(body.joints); body.calmed = calmed(body, this.rest, this.restJoints);
+    this.restJoints = structuredClone(body.joints); body.calmed = calmed(body, this.rest, this.restJoints); this.skin = new Skin(body);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(body.shown, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('normal', new THREE.BufferAttribute(body.shownNormals, 3).setUsage(THREE.DynamicDrawUsage));
@@ -68,17 +70,16 @@ export class Figure {
   }
   bend(t) { this.poser.take(t); this.redraw(); if (this.showing) this.showTape(this.showing); }
   redraw() { this.stale = true; this.stage.invalidate(); }
-  /** Called before each picture: put the standing body, with all that is on it, into the pose. */
-  tick() {
-    if (this.move) { const { t0 } = this.move, t = Math.min(1, (performance.now() - t0) / 800); if (t >= 1) this.move = null; this.bend(t * t * (3 - 2 * t)); }
-    if (!this.stale) return;
+  /** Called for each picture: put the standing body, with all that is on it, into the pose. `then` is done as soon as the skin is there, before the rest. */
+  tick(then) {
+    if (this.move) { const m = this.move, now = performance.now(); m.gone = (m.gone || 0) + Math.min(60, now - (m.last ?? m.t0)); m.last = now; const t = Math.min(1, m.gone / 800); // never far at once, however slow the device, or an arm would jump out of its sleeve
+      if (t >= 1) this.move = null; this.bend(t * t * (3 - 2 * t)); }
+    if (!this.stale) { then?.(); return; }
     this.stale = false;
     const { body, poser } = this, g = this.mesh.geometry;
-    if (poser.on) { poser.whole(body.posed, body.shown); vertexNormals(body.shown, body.index, body.shownNormals); } else { body.shown.set(body.posed); body.shownNormals.set(body.normals); }
-    const raw = poser.on ? body.shownNormals.slice() : null; calm(body, body.shownNormals);
-    if (raw && unfold(body, body.shown, raw, body.shownNormals)) calm(body, vertexNormals(body.shown, body.index, body.shownNormals));
-    g.attributes.position.needsUpdate = g.attributes.aStood.needsUpdate = g.attributes.normal.needsUpdate = true; g.boundingSphere = null;
-    this.onBend?.(poser); for (const f of this.followers) f.bend(poser);
+    this.skin.show(poser, Boolean(this.move));
+    g.attributes.position.needsUpdate = g.attributes.aStood.needsUpdate = g.attributes.normal.needsUpdate = true; g.boundingSphere = ROUND;
+    then?.(); this.onBend?.(poser); for (const f of this.followers) f.bend(poser);
   }
   /** Where a spot by the standing body has gone, by the nearest skin. */
   gone(p) {

@@ -5,6 +5,7 @@
 
 import { digest, once } from './kept.js';
 import { slowly } from './pace.js';
+import { K, Block } from './cloth/heap.js';
 
 /** Angles in degrees: turn is to her left, bow is forwards, tip is towards her right. Steps and shifts in metres. */
 export const POSES = {
@@ -93,7 +94,9 @@ export class Poser {
   /** Each point's four strongest bones, for bending the skin. Worked out ahead if there is time, or else when first needed. */
   ready() { return (this.coming ||= slowly(once(`bones ${digest(this.rest.positions)}`, ['pose.js', 'body.js'], () => this.learning())).then((it) => { if (!this.which) this.know(it); })); }
   learn() { const work = this.learning(); let r; do r = work.next(); while (!r.done); this.know(r.value); }
-  know({ which, share, seams }) { this.which = which; this.share = share; this.seams = seams; this.turns = new Float32Array(this.body.count * 8); }
+  know({ which, share, seams }) { this.which = which; this.share = share; this.seams = seams;
+    const n = this.body.count, m = new Block(n * 52 + 4096), a = m.u8(n * 4), b = m.f32(n * 4); a.set(which); b.set(share); this.follow = [a.at, b.at]; this.bones = m.f32(this.names.length * 8); this.turns = m.f32(n * 8); // for the fast sums
+  }
   /** They are smoothed like the surface. */
   *learning() {
     const { body, rest } = this, B = this.names.length, V = body.coarseCount, n = body.count, all = new Float32Array(n * B), rough = new Float32Array(V * B);
@@ -251,12 +254,9 @@ export class Poser {
 
   /** Blend the bones at every point. Turn and shift are blended together (dual quaternions), which keeps a twisted neck or arm full. */
   settle(C, Q, to) {
-    const { names, which, share, turns } = this, D = new Float64Array(names.length * 8), n = share.length;
+    const { names, bones: D, turns } = this;
     names.forEach((b, i) => { let q = Q[b]; if (dot(q, Q.root) + q[3] * Q.root[3] < 0) q = q.map((v) => -v); const t = sub(to[b], spin(q, C[b])), d = mul([...t, 0], q); for (let k = 0; k < 4; k++) { D[i * 8 + k] = q[k]; D[i * 8 + 4 + k] = d[k] / 2; } });
-    for (let i = 0; i < n; i += 4) {
-      const o = i * 2;
-      for (let k = 0; k < 8; k++) turns[o + k] = share[i] * D[which[i] * 8 + k] + share[i + 1] * D[which[i + 1] * 8 + k] + share[i + 2] * D[which[i + 2] * 8 + k] + share[i + 3] * D[which[i + 3] * 8 + k];
-    }
+    K.blend(this.body.count, ...this.follow, D.at, turns.at);
   }
 
   /** Move one point by a blend, and turn a direction with it. */
@@ -272,8 +272,6 @@ export class Poser {
   }
 
   get on() { return Boolean(this.pose.hips ? this.was || this.amount > 0 : this.was); }
-  /** The whole skin, moved. */
-  whole(P, out) { for (let v = 0, n = this.body.count; v < n; v++) this.carry(this.turns, v * 8, P, v * 3, out, v * 3); }
   /** Points laid on the skin go the way of the three skin points each belongs to. `who` gives those for each point. */
   laid(who, P, N, out, away) {
     const T = new Float32Array(8), { turns } = this;

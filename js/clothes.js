@@ -1,11 +1,14 @@
 // Clothes on the page side: what can be worn, how fabric looks, and the link to
 // the background thread that cuts and moves the cloth.
 import * as THREE from 'three';
+import { Between } from './between.js';
 import { dye, tuckedDepth } from './skin.js';
+import { ROUND } from './figure.js';
 import { BAND, clothMaterial } from './tailoring.js';
 import { Surface, Trim, along, gloom } from './cords.js';
 import { Fittings } from './hoodie.js';
 import { Shreds } from './shreds.js';
+import { RECIPES } from './recipes.js';
 
 // What can be worn, and whose it is. The bikini is drawn by bikini.js; the rest is simulated cloth, where
 // `layer` decides what sits on top of what. `first` is what each starts out in, `alone` can't be worn with
@@ -16,8 +19,8 @@ export const CATALOG = {
   bikini: { name: 'Bikini', his: false, first: true, alone: true, color: '#0a7f55' },
   tube: { name: 'Boob tube', his: false, color: '#7db4dc', cloth: true, layer: 0, length: 0.35, fit: 0.20, thick: 0.0014, fabric: 'rib' },
   skirt: { name: 'Skirt', his: false, color: '#7db4dc', legs: true, cloth: true, layer: 0, length: 0.30, fit: 0.50, thick: 0.0012, fabric: 'crepe' },
-  denims: { name: 'Baggy jeans', his: false, color: '#6d89a8', legs: true, feet: true, cloth: true, layer: 0, length: 0.80, fit: 0.55, thick: 0.0020, fabric: 'denim', ease: 6 }, // hers, made like his
-  shreds: { name: 'Shredded jeans', his: false, color: '#1b1b1d', legs: true, feet: true, torn: true, cloth: true, layer: 0, length: 0.86, fit: 0.60, thick: 0.0020, fabric: 'denim', ease: 6 }, // the torn bands over them are in shreds.js
+  denims: RECIPES.denims.item,
+  shreds: RECIPES.shreds.item,
   boots: { name: 'Watchman boots', section: 'Footwear', shoe: true, his: false, free: true, color: '#5f5b5c' }, // solid, drawn by boots.js
   loafers: { name: 'Penny loafers', section: 'Footwear', shoe: true, his: false, free: true, color: '#141414' }, // by loafers.js
   runners: { name: 'Retro runners', section: 'Footwear', shoe: true, his: false, free: true, color: '#1d5a45' }, // by runners.js. The colour is for the trim
@@ -25,13 +28,14 @@ export const CATALOG = {
   socks: { name: 'Frilled socks', section: 'Footwear', his: false, free: true, color: '#e9dfca' }, // by socks.js
   mask: { name: 'Ski mask', section: 'Headwear', his: false, free: true, head: true, color: '#141414' }, // by mask.js
   shorts: { name: 'Shorts', his: true, first: true, color: '#141414', cloth: true, layer: 0, length: 0.32, fit: 0.45, thick: 0.0013, fabric: 'cotton' },
-  jeans: { name: 'Baggy jeans', his: true, alone: true, color: '#34475f', feet: true, cloth: true, layer: 0, length: 0.90, fit: 0.65, thick: 0.0020, fabric: 'denim', ease: 6 }, // worn instead of the shorts
-  skinny: { name: 'Skinny jeans', his: true, alone: true, color: '#33465b', feet: true, cloth: true, layer: 0, length: 1.00, fit: 0.20, thick: 0.0018, fabric: 'denim', ease: 8 }, // the colour is the dye under all the wear in wash.js
+  jeans: RECIPES.jeans.item,
+  skinny: RECIPES.skinny.item,
   crop: { name: 'Cropped hoodie', his: false, free: true, hood: true, color: '#e4a3c2', cloth: true, layer: 1, length: 0.55, fit: 0.50, thick: 0.0032, fabric: 'fleece', ease: 4 },
   hoodie: { name: 'Hoodie', his: true, free: true, hood: true, color: '#e4a3c2', cloth: true, layer: 1, length: 0.45, fit: 0.60, thick: 0.0032, fabric: 'fleece', ease: 4 },
   hightops: { name: 'Arch high-tops', section: 'Footwear', shoe: true, his: true, free: true, color: '#c4101f' }, // by hightops.js. The colour is for the leather
   balaclava: { name: 'Ski mask', section: 'Headwear', his: true, free: true, head: true, color: '#141414' }, // the same, on him
 };
+for (const k in RECIPES) CATALOG[k] ||= RECIPES[k].item;
 const CLOTH = Object.keys(CATALOG).filter((k) => CATALOG[k].cloth);
 
 /** The cord that draws the waistband in: out through two eyelets, tied in a bow, with its ends hanging. */
@@ -56,12 +60,12 @@ export class Wardrobe {
   constructor(stage, figure, worker) {
     const { body } = figure;
     this.stage = stage; this.body = body; this.figure = figure; this.worn = {}; this.ask = {}; this.cutting = {}; this.warmed = new Set(); this.leaving = []; // what has been taken off but is still seen, until what takes its place is there
-    this.group = new THREE.Group(); figure.group.add(this.group);
+    this.group = new THREE.Group(); figure.group.add(this.group); this.between = new Between(figure.group);
     this.worker = worker;
     this.worker.onmessage = (e) => this[e.data.type](e.data);
     this.worker.onerror = (e) => { console.error('Cloth worker:', e.message, e.filename, e.lineno); this.onfail?.(); };
     this.send({ type: 'init', index: body.index, arm: body.arm });
-    this.busy = false; this.still = true; this.lag = 0; this.done = [];
+    this.busy = 0; this.still = true; this.lag = 0; this.done = [];
   }
   send(m, t) { this.worker.postMessage(m, t); }
 
@@ -101,14 +105,14 @@ export class Wardrobe {
     for (const s of this.shod) s.spare?.(P, N, out);
     return out.map((d) => (d > 0.001 ? d + 0.0035 : 0)); // and room for laces, which are finer than the cloth's own points
   }
-  sendBody() {
+  sendBody(fresh = false) {
     this.stale = false;
-    this.figure.tick(); // so that what is shown is the body as it is now
-    const { positions, posed, shown, shownNormals, joints, top, angle } = this.body, a = positions.slice(), b = shown.slice(), c = shownNormals.slice(), bent = this.figure.poser.on;
+    if (!fresh) this.figure.tick(); // so that what is shown is the body as it is now
+    const { positions, posed, shown, shownNormals, joints, top, angle, shaped } = this.body, a = shaped === this.told ? null : positions.slice(), b = shown.slice(), c = shownNormals.slice(), bent = this.figure.poser.on;
     let solid = null; if (this.low) { const d = (this.pads ||= this.pad()); solid = shown.slice(); for (let v = 0; v < d.length; v++) if (d[v]) for (let k = 0; k < 3; k++) solid[v * 3 + k] += shownNormals[v * 3 + k] * d[v]; }
     const gate = solid && this.gate();
-    this.send({ type: 'body', gate, positions: a, posed: b, normals: c, joints, top, angle, bent, stood: bent ? posed.slice() : null, solid, floor: solid ? -this.deep() : 0 }, [a.buffer, b.buffer, c.buffer]);
-    this.still = false;
+    this.send({ type: 'body', gate, positions: a, posed: b, normals: c, joints, top, angle, bent, stood: bent ? posed.slice() : null, solid, floor: solid ? -this.deep() : 0 }, [a, b, c].filter(Boolean).map((l) => l.buffer));
+    this.still = false; this.told = shaped; // if only the pose has changed, the rest needn't be measured again
   }
 
   /** What cloth has to go down behind: the tongue of his high-tops, with skinny jeans. */
@@ -206,7 +210,7 @@ export class Wardrobe {
   move({ id, x, p, normals }) {
     const { mesh, cord, more } = this.worn[id], { position, normal } = mesh.geometry.attributes;
     if (position.array !== p) { this.done.push(position.array, normal.array); position.array = p; normal.array = normals; }
-    position.needsUpdate = normal.needsUpdate = true; mesh.geometry.boundingSphere = null;
+    position.needsUpdate = normal.needsUpdate = true; mesh.geometry.boundingSphere = ROUND;
     cord?.fit(p, normals); more?.fit(p, normals, x);
   }
 
@@ -217,32 +221,43 @@ export class Wardrobe {
   }
 
   frame({ cloth, still, settling }) {
-    this.busy = false; this.still = still;
+    this.busy = Math.max(0, this.busy - 1); this.sent = 0; this.still = still;
     for (const c of cloth) if (this.worn[c.id]?.key === c.key) this.move(c);
-    if (cloth.length) this.stage.invalidate();
+    if (cloth.length) { this.between.come(performance.now(), still); this.stage.invalidate(); }
     if (settling) this.onsettled();
   }
 
-  /** Called every animation frame. */
+  /** Whether a body has gone to be dressed whose clothes aren't back yet. Showing it now would leave them behind. */
+  late() { return !this.between.on && this.busy && this.sent && !this.sewing && performance.now() - this.sent < 1000; }
+  /** Whether something is being cut, which takes a while, so that nothing else should wait for it. */
+  get sewing() { return Object.keys(this.cutting).length > 0; }
+
+  /** Called after every picture. */
   tick(dt, spin) {
     for (const k in this.worn) this.worn[k].more?.tick();
     // The turntable can start and stop dead. Cloth feels that over a moment, not as a blow.
     const was = this.felt || 0, most = 20 * Math.min(dt, 0.05);
     this.felt = was + Math.max(-most, Math.min(most, Math.max(-8, Math.min(8, spin)) - was));
     const turn = (this.felt - was) / Math.max(dt, 0.004); spin = this.felt;
-    if (this.stale && !this.busy) this.sendBody();
-    this.lag = Math.min(this.lag + dt, 0.05);
-    if (this.busy || (this.still && Math.abs(spin) < 0.01 && Math.abs(turn) < 0.05)) return;
+    this.lag = Math.min(this.lag + dt, 0.07);
+    // The body goes into a pose no faster than its clothes can follow.
+    const { figure } = this, dressed = Object.keys(this.worn).length > 0, moving = this.stale || figure.move || figure.stale; if (dressed && !this.sewing && moving && (this.busy || this.lag * 60 < 0.99)) return;
+    if (figure.move) this.reshape(); this.sent = 0; const go = () => this.go(spin, turn, moving, dressed);
+    if (this.gate()) { figure.tick(); go(); } else figure.tick(go); // the clothes can be worked out while the page sees to the rest of her
+  }
+  go(spin, turn, moving, dressed) {
+    if (this.stale && !this.busy) { this.sendBody(true); if (dressed) this.sent = performance.now(); }
+    if (this.busy > (moving || this.sewing ? 0 : 1) || (this.still && Math.abs(spin) < 0.01 && Math.abs(turn) < 0.05)) return;
     const steps = Math.floor(this.lag * 60 + 0.01);
     if (!steps) return;
     this.lag -= steps / 60;
-    this.busy = true;
+    this.busy++; // on a slow device one more is asked for while the last is on its way, so that it never has to wait for the next
     this.send({ type: 'tick', steps, spin, turn, heading: this.stage.turntable.rotation.y, settling: false, done: this.done }, this.done.map((a) => a.buffer)); this.done = [];
   }
   /** Once all that is asked for has been cut and has hung for a moment, for opening a look with its clothes already on. */
   async dressed() {
     while (this.coming()) await new Promise((r) => { this.oncut = r; });
-    if (Object.keys(this.worn).length) await new Promise((r) => { this.onsettled = r; this.busy = true; this.send({ type: 'tick', steps: 90, spin: 0, turn: 0, settling: true }); });
+    if (Object.keys(this.worn).length) await new Promise((r) => { this.onsettled = r; this.busy++; this.send({ type: 'tick', steps: 90, spin: 0, turn: 0, settling: true }); });
   }
 
   /** Have the graphics card get everything on the rail ready, one after another and out of sight, so that it can be put on at once. What is

@@ -1,6 +1,8 @@
 // What is drawn of the clothes: smooth folds laid over the coarse net that is simulated, and the way every point faces.
 
 /** One round of Loop subdivision: smooth folds from a coarse simulation. */
+import { K, Block } from './heap.js';
+
 export class Smoother {
   constructor(index, n) {
     const edges = new Map(), F = index.length / 3, tri = new Uint32Array(index.length);
@@ -26,6 +28,23 @@ export class Smoother {
     const whole = new Uint32Array(this.index.length + turned.length); whole.set(this.index); whole.set(turned, this.index.length);
     this.skin = this.index; this.index = whole;
   }
+  /** What is wanted of it for every picture is done by the fast sums (tools/cloth.py), in lists of its own. */
+  ready(times) {
+    const { n, E, e, count, flat, lip, along, rim, val, beta } = this, tris = this.skin.length, m = (this.block = new Block((n * 5 + count * 9) * 16 + E * 48 + tris * 4 + 4000)), by = (a, k) => { const o = m.i32(a.length); for (let i = 0; i < a.length; i++) o[i] = a[i] < 0 ? -1 : a[i] * k; return o; };
+    const net = times ? this.links() : null, L = { q: m.points(n), s: m.points(n), p: m.points(count), nor: m.points(count), out: m.f32(count * 3 + 4), e: by(e, 16), rim: by(rim, 16), tris: by(this.skin, 16), share: m.f32(n * 2), lip: m.i32(lip.length * 2) };
+    for (let i = 0; i < n; i++) { L.share[i * 2] = 1 - val[i] * beta[i]; L.share[i * 2 + 1] = beta[i]; } for (let i = 0; i < lip.length; i++) { L.lip[i * 2] = lip[i] * 16; L.lip[i * 2 + 1] = along[i] * 16; }
+    if (net) { L.first = m.i32(n + 1); L.first.set(net.first); L.near = by(net.near, 16); L.pull = m.f32(n); L.pull.set(net.pull); }
+    return (this.lists = L);
+  }
+  free() { this.block?.free(); }
+  /** The smoothed cloth with its edges turned under, and the way every point of it faces, put into two lists of three numbers a point. */
+  draw(x, times, thick, p, normals) {
+    const { n, E, flat, count } = this, L = this.lists || this.ready(times); let from = x.at; if (times) { K.copy(from, L.q.at, n); from = L.q.at; K.ease(from, n, L.first.at, L.near.at, L.pull.at, L.s.at, times); }
+    K.finer(from, L.p.at, n, L.e.at, E, L.share.at, L.rim.at, this.rim.length / 3); K.facing(L.p.at, flat, L.tris.at, this.skin.length / 3, L.nor.at); K.under_edge(L.p.at, L.nor.at, L.lip.at, this.lip.length, flat, thick);
+    return { p: this.three(L.p, p, count), normals: this.three(L.nor, normals, count) };
+  }
+  /** A list of points as the page wants it, without the fourth numbers. */
+  three(a, to, n = this.n) { const { out } = this.lists || this.ready(1); K.pack(a.at, out.at, n); to.set(out.subarray(0, n * 3)); return to; }
   run(p, out, size = 3) {
     const { n, E, e, beta, val, rim } = this;
     for (let i = 0; i < n; i++) for (let a = 0; a < size; a++) out[i * size + a] = p[i * size + a] * (1 - val[i] * beta[i]);
@@ -41,33 +60,15 @@ export class Smoother {
     for (let i = 0; i < this.lip.length; i++) for (let k = 0; k < size; k++) out[(this.flat + i) * size + k] = out[this.lip[i] * size + k];
     return out;
   }
-  /** Even out sharp points where folds meet, which thick cloth doesn't have. Each round draws every point in towards those
+  /** Which points each one is evened out with, for thick cloth, where sharp points where folds meet don't happen. Each round draws every point in towards those
    *  round it, then lets it out again by a little more: that takes away what is only a point or two across and leaves broad folds
    *  as deep as they were. Along an open edge a point goes by its neighbours on that edge, so a hem comes out as one smooth line. */
-  ease(p, times) {
-    const { n, E, e } = this, { pull, first, near } = (this.net ||= (() => {
-      const open = new Uint8Array(n), first = new Uint32Array(n + 1), each = (f) => { for (let i = 0; i < E; i++) { const a = e[i * 4], b = e[i * 4 + 1], rim = e[i * 4 + 3] < 0; if (!open[a] || (open[a] === 2 && rim)) f(a, b); if (!open[b] || (open[b] === 2 && rim)) f(b, a); } };
-      for (let i = 0; i < E; i++) if (e[i * 4 + 3] < 0) { open[e[i * 4]]++; open[e[i * 4 + 1]]++; }
-      each((a) => first[a + 1]++); for (let i = 0; i < n; i++) first[i + 1] += first[i];
-      const near = new Uint32Array(first[n]), at = first.slice(); each((a, b) => { near[at[a]++] = b * 3; });
-      return { pull: Float32Array.from({ length: n }, (_, i) => (first[i + 1] > first[i] ? 1 / (first[i + 1] - first[i]) : 0)), first, near };
-    })()), q = p.slice(), s = (this.sums ||= new Float32Array(n * 3));
-    for (let t = 0; t < times * 2; t++) {
-      const by = t % 2 ? -0.53 : 0.5;
-      for (let i = 0, o = 0; i < n; i++, o += 3) { let x = 0, y = 0, z = 0; for (let k = first[i]; k < first[i + 1]; k++) { const b = near[k]; x += q[b]; y += q[b + 1]; z += q[b + 2]; } const w = pull[i]; s[o] = x * w; s[o + 1] = y * w; s[o + 2] = z * w; }
-      for (let i = 0, o = 0; i < n; i++, o += 3) if (pull[i]) { q[o] += by * (s[o] - q[o]); q[o + 1] += by * (s[o + 1] - q[o + 1]); q[o + 2] += by * (s[o + 2] - q[o + 2]); }
-    }
-    return q;
-  }
-  /** Turn the lips under by the thickness of the cloth and light them as a rolled edge. */
-  turn(p, nor, thick) {
-    for (let i = 0; i < this.lip.length; i++) {
-      const v = this.lip[i] * 3, w = this.along[i] * 3, o = (this.flat + i) * 3, nx = nor[v], ny = nor[v + 1], nz = nor[v + 2];
-      const tx = p[w] - p[v], ty = p[w + 1] - p[v + 1], tz = p[w + 2] - p[v + 2];
-      let x = ty * nz - tz * ny, y = tz * nx - tx * nz, z = tx * ny - ty * nx; const l = Math.sqrt(x * x + y * y + z * z) || 1;
-      p[o] = p[v] - nx * thick; p[o + 1] = p[v + 1] - ny * thick; p[o + 2] = p[v + 2] - nz * thick;
-      nor[o] = x / l; nor[o + 1] = y / l; nor[o + 2] = z / l;
-    }
+  links() {
+    const { n, E, e } = this, open = new Uint8Array(n), first = new Uint32Array(n + 1), each = (f) => { for (let i = 0; i < E; i++) { const a = e[i * 4], b = e[i * 4 + 1], rim = e[i * 4 + 3] < 0; if (!open[a] || (open[a] === 2 && rim)) f(a, b); if (!open[b] || (open[b] === 2 && rim)) f(b, a); } };
+    for (let i = 0; i < E; i++) if (e[i * 4 + 3] < 0) { open[e[i * 4]]++; open[e[i * 4 + 1]]++; }
+    each((a) => first[a + 1]++); for (let i = 0; i < n; i++) first[i + 1] += first[i];
+    const near = new Uint32Array(first[n]), at = first.slice(); each((a, b) => { near[at[a]++] = b; });
+    return { pull: Float32Array.from({ length: n }, (_, i) => (first[i + 1] > first[i] ? 1 / (first[i + 1] - first[i]) : 0)), first, near };
   }
 }
 
