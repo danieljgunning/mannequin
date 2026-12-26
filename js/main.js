@@ -123,7 +123,7 @@ function dress() {
   shoes(); wardrobe.apply(Object.fromEntries(now.filter((k) => CATALOG[k].cloth).map((k) => [k, look.clothes[k]]))); dressed(); save();
 }
 /** Whether two pieces can't be worn together. */
-const clash = (a, b) => a !== b && Boolean((CATALOG[a].shoe && CATALOG[b].shoe) || (CATALOG[a].legs && CATALOG[b].legs) || (CATALOG[a].hood && CATALOG[b].hood) || (!CATALOG[a].free && !CATALOG[b].free && (CATALOG[a].alone || CATALOG[b].alone)));
+const clash = (a, b) => a !== b && Boolean((CATALOG[a].shoe && CATALOG[b].shoe) || (CATALOG[a].legs && CATALOG[b].legs) || (CATALOG[a].top && CATALOG[b].top) || ((CATALOG[a].hood || CATALOG[a].opens) && (CATALOG[b].hood || CATALOG[b].opens)) || (!CATALOG[a].free && !CATALOG[b].free && (CATALOG[a].alone || CATALOG[b].alone)));
 const lately = {}; // what has been taken off, to go back on as it was
 /** Put a piece on, and take off what it can't be worn with. From the bikini a top and something for the legs go on
  *  together, or she would be left half dressed: what she last had on, or else the first on the rail. */
@@ -147,6 +147,8 @@ function clothesSheet() {
     h('h3', {}, def.name),
     h('div', { class: 'group' }, swatches({ label: def.ways ? 'Colourway' : 'Colour', ...coloured(def), value: it.color, onpick: (c) => { it.color = c; dress(); $('left').querySelector(`[data-kind="${k}"]`)?.style.setProperty('--c', c); stage.invalidate(); } })),
     def.hood && h('div', { class: 'group' }, pair({ label: 'Hood', options: { down: 'Down', up: 'Up' }, value: it.up ? 'up' : 'down', onpick: (v) => { it.up = v === 'up'; dress(); } })),
+    def.opens && h('div', { class: 'group' }, pair({ label: 'Front', options: { shut: 'Buttoned', open: 'Open' }, value: it.open ? 'open' : 'shut', onpick: (v) => { it.open = v === 'open'; dress(); } })),
+    def.opens && h('div', { class: 'group' }, pair({ label: 'Sleeves', options: { down: 'Down', up: 'Rolled up' }, value: it.rolled ? 'up' : 'down', onpick: (v) => { it.rolled = v === 'up'; dress(); } })),
     def.cloth && h('div', { class: 'group' }, tape({ label: 'Length', value: it.length, min: 0, max: 1, rest: def.length, show: percent, oninput: cut('length') }),
       tape({ label: 'Looseness', value: it.fit, min: 0, max: 1, rest: def.fit, show: percent, oninput: cut('fit') })),
     h('div', { class: 'group' }, h('button', { type: 'button', class: 'plain', onclick: () => { lately[k] = it; delete look.clothes[k]; again(); toast(`${def.name} taken off.`, { label: 'Undo', run: () => { look.clothes[k] = it; for (const q of on()) if (clash(q, k)) delete look.clothes[q]; picked = k; again(); } }); } }, 'Take it off')),

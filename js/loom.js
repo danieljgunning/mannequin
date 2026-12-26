@@ -3,9 +3,10 @@ import { weave } from './weave.js';
 import { wash } from './wash.js';
 import { digest, keep, recall, written } from './kept.js';
 
-/** The airbrushing takes a few seconds, so it is kept, and only read in when it is wanted. */
-async function painted() {
-  const now = await written('spray.js', 'panels.js'), key = now && digest(now, 'spray'), was = key && (await recall(key)); if (was) return was;
-  const made = (await import('./spray.js')).spray(); if (key) await keep(key, made); return made;
+/** The airbrushing takes a few seconds, and the bleached drawing about one, so they are kept, and only read in when they are wanted. */
+const PAINTED = { spray: ['spray.js', 'panels.js'], bleach: ['bleach.js', 'tank.js'], crest: ['crest.js', 'shirt-ways.js'] };
+async function painted(kind) {
+  const now = await written(...PAINTED[kind]), key = now && digest(now, kind), was = key && (await recall(key)); if (was) return was;
+  const made = (await import(`./${PAINTED[kind][0]}`))[kind](); if (key) await keep(key, made); return made;
 }
-onmessage = async ({ data: kind }) => { const image = kind === 'spray' ? await painted() : kind === 'wash' ? wash() : weave(kind); postMessage({ kind, image }, [image.data.buffer]); };
+onmessage = async ({ data: kind }) => { const image = PAINTED[kind] ? await painted(kind) : kind === 'wash' ? wash() : weave(kind); postMessage({ kind, image }, [image.data.buffer]); };

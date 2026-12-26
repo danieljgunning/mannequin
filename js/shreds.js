@@ -50,6 +50,7 @@ const RING = 9, THREAD = 3, STEP = 0.0068, FRINGE = 0.0095; // points round a ba
 
 export class Shreds {
   constructor({ marks, skin }, g) {
+    this.worn = g; this.flat = []; // and which of the places they hang from have something over them, so far
     const rest = g.getAttribute('aRest').array, lay = g.getAttribute('aLay').array, find = this.places(rest, lay, skin), { rise, crotch } = marks, runs = []; let seed = 1;
     for (const side of [1, 0]) for (const face of [1, -1]) {
       // The photo shows only the front. Behind she has the bands of the other leg, but fewer, and none over the seat.
@@ -149,7 +150,18 @@ export class Shreds {
   fit(P, N) {
     const { count: S, dim, runs } = this, L = this.lists || this.ready(P.length), { position, normal } = this.mesh.geometry.attributes, shade = this.shade.geometry.attributes.position; L.P.set(P); L.N.set(N);
     K.laid(S, L.who.at, L.share.at, L.P.at, L.N.at, L.base.at, L.free.at, L.up.at); K.bands(L.runs.at, runs.length, L.base.at, L.free.at, L.up.at, L.frame.at, L.from.at, L.local.at, L.p.at, L.q.at); K.shade(L.dim.at, dim.length, L.width.at, L.base.at, L.frame.at, L.d.at);
+    for (const [i, k] of this.flat) { // pressed in under what is worn over them
+      const a = i * 4, U = L.up, [x, y, z] = [L.base[a], L.base[a + 1], L.base[a + 2]], l = 1 / (Math.hypot(U[a], U[a + 1], U[a + 2]) || 1), u = U[a] * l, v = U[a + 1] * l, w = U[a + 2] * l;
+      for (let o = this.from[i] * 3; o < this.from[i + 1] * 3; o += 3) { const d = k * (Math.max(0, (L.p[o] - x) * u + (L.p[o + 1] - y) * v + (L.p[o + 2] - z) * w) + 0.007); L.p[o] -= u * d; L.p[o + 1] -= v * d; L.p[o + 2] -= w * d; }
+      const n = this.dim.indexOf(i); if (n >= 0) for (let o = n * 15; o < n * 15 + 15; o += 3) { L.d[o] -= u * k * 0.012; L.d[o + 1] -= v * k * 0.012; L.d[o + 2] -= w * k * 0.012; } // and their shade
+    }
     position.array.set(L.p); normal.array.set(L.q); shade.array.set(L.d); position.needsUpdate = normal.needsUpdate = shade.needsUpdate = true;
+  }
+  /** What is worn over them has changed. */
+  press(P, N) {
+    const under = this.worn.getAttribute('aTuck').array; this.flat = [];
+    for (let i = 0; i < this.count; i++) { let s = 0; for (let e = 0; e < 3; e++) s += under[this.who[i * 3 + e]] * this.share[i * 3 + e]; if (s > 0) this.flat.push([i, Math.min(1, s / 0.0010)]); }
+    this.fit(P, N);
   }
   /** What that needs, in the fast sums' own memory (tools/cloth.py). */
   ready(size) {

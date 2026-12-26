@@ -36,3 +36,7 @@ export const MIST = `uniform highp sampler2D uMist;
 export const washed = () => picture('wash');
 /** The airbrushing on his painted hoodie, all parts of it in one picture (panels.js says where). */
 export const sprayed = () => { const t = picture('spray'); t.anisotropy = 8; return t; };
+/** The bleached drawing on her tank top (tank.js says where). */
+export const bleached = () => { const t = picture('bleach'); t.anisotropy = 8; return t; };
+/** The design on his long shirt (shirt-ways.js says where). */
+export const crested = () => { const t = picture('crest'); t.anisotropy = 8; return t; };

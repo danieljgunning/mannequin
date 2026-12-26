@@ -91,7 +91,7 @@ const LEVELS = 9, FROM = 0.14; // the lines it is laid along start a little abov
 
 export class Cutoffs {
   constructor({ marks, skin }, g, cloth) {
-    this.cloth = cloth; const rest = g.getAttribute('aRest').array, info = g.getAttribute('aInfo').array;
+    this.cloth = cloth; this.worn = g; const rest = g.getAttribute('aRest').array, info = g.getAttribute('aInfo').array;
     this.turnUps(rest, info, skin, marks); this.jewels(rest, info, skin, marks);
     this.meshes = [this.cuffs, ...this.sets.map((s) => s.mesh)];
   }
@@ -161,10 +161,11 @@ export class Cutoffs {
   }
 
   fit(P, N) {
-    const { P: p, N: q } = this.places(P, N), R = ROWS.length, C = ROUND + 1, { position, normal } = this.cuffs.geometry.attributes, X = position.array, Y = normal.array;
+    const under = this.worn.getAttribute('aTuck').array, flat = (v, w) => { let s = 0; for (let k = 0; k < w.length; k++) s += under[v[k]] * w[k]; return clamp(s / 0.0010); }; // 1 where something is worn over it, where all of this is pressed flat, or it comes through
+    const { P: p, N: q } = this.places(P, N), { points, weights } = this, press = Float32Array.from({ length: points.length / 4 }, (_, o) => flat(points.subarray(o * 4, o * 4 + 4), weights.subarray(o * 4, o * 4 + 4))), R = ROWS.length, C = ROUND + 1, { position, normal } = this.cuffs.geometry.attributes, X = position.array, Y = normal.array;
     for (const s of [0, 1]) for (let j = 0; j < C; j++) for (let r = 0; r < R; r++) {
-      const [up, off] = ROWS[r], l = ((up - FROM) / (1 - FROM)) * (LEVELS - 1), i = clamp(Math.floor(l), 0, LEVELS - 2), wide = l < 0 ? 3 : 1, t = (l - i) / wide, a = ((s * LEVELS + i) * ROUND + (j % ROUND)) * 3, b = a + ROUND * 3 * wide, o = ((s * R + r) * C + j) * 3; let x = mix(q[a], q[b], clamp(t)), y = mix(q[a + 1], q[b + 1], clamp(t)), z = mix(q[a + 2], q[b + 2], clamp(t)); const k = 1 / (hypot(x, y, z) || 1), out = off + (r > 4 && r < 11 ? 0.0007 * sin(j * 0.71 + s * 2 + 1.3 * sin(j * 0.23)) : 0);
-      X[o] = mix(p[a], p[b], t) + x * k * out; X[o + 1] = mix(p[a + 1], p[b + 1], t) + y * k * out; X[o + 2] = mix(p[a + 2], p[b + 2], t) + z * k * out;
+      const [up, off] = ROWS[r], l = ((up - FROM) / (1 - FROM)) * (LEVELS - 1), i = clamp(Math.floor(l), 0, LEVELS - 2), wide = l < 0 ? 3 : 1, t = (l - i) / wide, a = ((s * LEVELS + i) * ROUND + (j % ROUND)) * 3, b = a + ROUND * 3 * wide, o = ((s * R + r) * C + j) * 3; let x = mix(q[a], q[b], clamp(t)), y = mix(q[a + 1], q[b + 1], clamp(t)), z = mix(q[a + 2], q[b + 2], clamp(t)); const k = 1 / (hypot(x, y, z) || 1), out = off + (r > 4 && r < 11 ? 0.0007 * sin(j * 0.71 + s * 2 + 1.3 * sin(j * 0.23)) : 0), lie = mix(out, min(out, -0.004), max(press[a / 3], press[b / 3]));
+      X[o] = mix(p[a], p[b], t) + x * k * lie; X[o + 1] = mix(p[a + 1], p[b + 1], t) + y * k * lie; X[o + 2] = mix(p[a + 2], p[b + 2], t) + z * k * lie;
     }
     // Evened out round the leg, so that the fold is smooth.
     for (let pass = 0; pass < 2; pass++) for (let row = 0; row < 2 * R; row++) { const o = row * C * 3, was = X.slice(o, o + C * 3); for (let j = 0; j < C; j++) { const a = ((j + ROUND - 1) % ROUND) * 3, b = ((j + 1) % ROUND) * 3; for (let c = 0; c < 3; c++) X[o + j * 3 + c] = was[j * 3 + c] * 0.5 + (was[a + c] + was[b + c]) * 0.25; } }
@@ -175,10 +176,13 @@ export class Cutoffs {
     for (const { mesh, spots } of this.sets) {
       const M = mesh.instanceMatrix.array; spots.forEach(({ i, w }, k) => {
         const p = [0, 0, 0], n = [0, 0, 0]; for (let e = 0; e < 3; e++) for (let c = 0; c < 3; c++) { p[c] += P[i[e] * 3 + c] * w[e]; n[c] += N[i[e] * 3 + c] * w[e]; }
-        const u = unit(n), x = unit(cross([0, 1, 0.01], u)), z = cross(x, u); M.set([...x, 0, ...u, 0, ...z, 0, p[0] + u[0] * 0.0006, p[1] + u[1] * 0.0006, p[2] + u[2] * 0.0006, 1], k * 16);
+        const u = unit(n), x = unit(cross([0, 1, 0.01], u)), z = cross(x, u), up = mix(0.0006, -0.006, flat(i, w)); M.set([...x, 0, ...u, 0, ...z, 0, p[0] + u[0] * up, p[1] + u[1] * up, p[2] + u[2] * up, 1], k * 16);
       }); mesh.instanceMatrix.needsUpdate = true;
     }
   }
+
+  /** What is worn over it has changed. */
+  press(P, N) { this.fit(P, N); }
 
   paint({ color }) {
     const way = Object.values(RECIPES.cutoffs.item.ways).find((w) => w.color === color) || Object.values(RECIPES.cutoffs.item.ways)[0], own = this.cloth.userData.own;

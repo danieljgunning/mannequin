@@ -120,7 +120,7 @@ export class Garment {
   bind(body) {
     const n = this.n, H = new Hash(0.06, 15);
     // Sleeveless pieces belong to the trunk and legs, however close the arms are.
-    const P = this.mesh.sleeves ? body.positions : body.positions.map((v, i) => (Math.abs(body.arm[(i / 3) | 0]) > 0.25 ? 99 : v));
+    const P = this.mesh.sleeves ? body.positions : body.positions.map((v, i) => { const k = (i / 3) | 0; return Math.abs(body.arm[k]) > (this.mesh.snug && body.positions[k * 3 + 1] > this.mesh.snug ? 0.62 : 0.25) ? 99 : v; }); // but for straps, which lie where the shoulder starts to be arm
     H.build(P);
     // A sleeve belongs to its arm, however close the ribs are, or its cuff hangs crooked.
     const Q = this.mesh.sleeves ? body.positions.map((v, i) => (Math.abs(body.arm[(i / 3) | 0]) < 0.6 ? 99 : v)) : null, S = Q && new Hash(0.09, 14); S?.build(Q);
@@ -314,7 +314,7 @@ export class Garment {
     const { n, x, prev, v, nor, near, hangs, fabric: F, mesh: { pin } } = this, X = x.at, N = nor.at, m = this.ea.length;
     const body = world.collider, { parts: SUB, rare, whole, time: span } = world, dt = span / SUB, share = whole / SUB, { spin: w, turn: aw, wind } = world; this.suit(share);
     const along = 1 / (2 + F.stretch / dt ** 2), across = 1 / (2 + F.shear / dt ** 2), limp = F.bend / (dt * rare) ** 2; // how readily links and folds are put right depends on how small the steps are
-    const thick = 0.005 + this.layer * 0.002, room = this.mesh.sleeves ? 0.012 : world.sleeves ? 0.018 : 0, hold = world.grab?.id === this.id ? world.grab : null, damp = Math.max(0, 1 - (world.settling ? 4 : this.energy < 0.006 ? 4 + this.age / 90 : 0.8 + Math.max(0, this.age - 150) / 25) * dt);
+    const thick = this.mesh.snug ? 0.003 : 0.005 + this.layer * 0.002, room = this.mesh.sleeves ? 0.012 : world.sleeves ? 0.018 : 0, hold = world.grab?.id === this.id ? world.grab : null, damp = Math.max(0, 1 - (world.settling ? 4 : this.energy < 0.006 ? 4 + this.age / 90 : 0.8 + Math.max(0, this.age - 150) / 25) * dt);
     // While spinning and falling back after, layers push firmly and along the smoother outer cloth. At rest that
     // would make them tremble, so there they push gently, along the cloth beneath.
     const fast = world.firm > 0 ? 1 : 0, ground = 0.004 + (world.floor || 0), often = rare > 1 ? 2 : 4, homing = world.homing && 1 - (1 - world.homing) ** share;

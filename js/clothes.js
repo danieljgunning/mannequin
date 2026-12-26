@@ -4,25 +4,30 @@ import * as THREE from 'three';
 import { Between } from './between.js';
 import { dye, tuckedDepth } from './skin.js';
 import { ROUND } from './figure.js';
-import { BAND, clothMaterial } from './tailoring.js';
-import { sprayed } from './fabric.js';
+import { BAND, clothMaterial, tinted } from './tailoring.js';
+import { bleached, crested, sprayed } from './fabric.js';
 import { Surface, Trim, along, gloom } from './cords.js';
 import { Fittings } from './hoodie.js';
 import { Shreds } from './shreds.js';
 import { RECIPES } from './recipes.js';
 import { SKATES } from './skates.js';
+import { TANKS } from './tank.js';
+import { SHIRTS } from './shirt-ways.js';
+import { Shirting } from './shirt.js';
 import { WAYS } from './cap.js';
 import { Cutoffs } from './cutoffs.js';
 
 // What can be worn, and whose it is. The bikini is drawn by bikini.js; the rest is simulated cloth, where
 // `layer` decides what sits on top of what. `first` is what each starts out in, `alone` can't be worn with
-// anything else, and `free` goes with everything, even those. One piece for the `legs` takes the place of another, and `feet`
+// anything else, and `free` goes with everything, even those. One piece for the `legs` takes the place of another, and so does one `top`, and `feet`
 // is for what reaches down to them, and so has to hang over her shoes.
 // `ways` are the only colourways something comes in, if it can't be dyed any colour.
+// What `opens` has buttons that undo and sleeves that roll up.
 // `section` is the heading it hangs under, if not with the rest of the rail. One `shoe` takes the place of another.
 export const CATALOG = {
   bikini: { name: 'Bikini', his: false, first: true, alone: true, color: '#0a7f55' },
-  tube: { name: 'Boob tube', his: false, color: '#7db4dc', cloth: true, layer: 0, length: 0.35, fit: 0.20, thick: 0.0014, fabric: 'rib' },
+  tank: { name: 'Tank top', his: false, top: true, color: TANKS.Plum.color, ways: TANKS, cloth: true, layer: 0.5, length: 0.60, fit: 0.10, thick: 0.0012, fabric: 'rib', ease: 3 }, // over a waistband, under a hoodie. The drawing on it is by bleach.js
+  tube: { name: 'Boob tube', his: false, top: true, color: '#7db4dc', cloth: true, layer: 0, length: 0.35, fit: 0.20, thick: 0.0014, fabric: 'rib' },
   skirt: { name: 'Skirt', his: false, color: '#7db4dc', legs: true, cloth: true, layer: 0, length: 0.30, fit: 0.50, thick: 0.0012, fabric: 'crepe' },
   denims: RECIPES.denims.item,
   shreds: RECIPES.shreds.item,
@@ -37,6 +42,7 @@ export const CATALOG = {
   shorts: { name: 'Shorts', his: true, first: true, color: '#141414', cloth: true, layer: 0, length: 0.32, fit: 0.45, thick: 0.0013, fabric: 'cotton' },
   jeans: RECIPES.jeans.item,
   skinny: RECIPES.skinny.item,
+  shirt: { name: 'Crest shirt', his: true, free: true, opens: true, color: SHIRTS.Storm.color, ways: SHIRTS, cloth: true, layer: 1, length: 0.50, fit: 0.45, thick: 0.0013, fabric: 'cotton', ease: 4 }, // the design on it is by crest.js, and its collar, buttons and rolled sleeves by shirt.js
   sprayed: { name: 'Airbrushed hoodie', his: true, free: true, hood: true, color: '#474a55', cloth: true, layer: 1, length: 0.60, fit: 0.60, thick: 0.0032, fabric: 'fleece', ease: 4 }, // the colour is the cloth's. The paint on it is by spray.js
   crop: { name: 'Cropped hoodie', his: false, free: true, hood: true, color: '#e4a3c2', cloth: true, layer: 1, length: 0.55, fit: 0.50, thick: 0.0032, fabric: 'fleece', ease: 4 },
   hoodie: { name: 'Hoodie', his: true, free: true, hood: true, color: '#e4a3c2', cloth: true, layer: 1, length: 0.45, fit: 0.60, thick: 0.0032, fabric: 'fleece', ease: 4 },
@@ -142,7 +148,7 @@ export class Wardrobe {
     for (const slot of CLOTH) if (!clothes[slot]) this.drop(slot);
     for (const slot of CLOTH) {
       const it = clothes[slot], def = CATALOG[slot]; if (!it) continue;
-      const key = JSON.stringify([it.length, it.fit, def.feet && this.shoes]);
+      const key = JSON.stringify([it.length, it.fit, def.feet && this.shoes, ...(def.opens ? [it.open, it.rolled] : [])]);
       const fresh = this.ask[slot]?.key !== key;
       if (fresh) this.ask[slot] = { key };
       this.ask[slot].item = it;
@@ -155,8 +161,8 @@ export class Wardrobe {
   }
   /** Whether something asked for isn't there yet. */
   coming() { return CLOTH.some((k) => this.ask[k] && !this.worn[k]); }
-  /** Whether there is a hoodie over the rest. */
-  get hooded() { return CLOTH.some((k) => CATALOG[k].hood && this.ask[k]); }
+  /** Whether there is a hoodie or a buttoned shirt over the rest. */
+  get hooded() { return CLOTH.some((k) => this.ask[k] && (CATALOG[k].hood || (CATALOG[k].opens && !this.ask[k].item?.open))); }
   clear() { for (const w of this.leaving.splice(0)) this.bin(w); if (this.tucked) { this.figure.setTuck(this.tucked); this.tucked = null; } this.stage.invalidate(); }
 
   /** How high her foot is, with what is on it, at every centimetre from 10 behind the middle of her to 25 in front. */
@@ -170,7 +176,7 @@ export class Wardrobe {
   order(slot) {
     if (this.cutting[slot]) return;
     const { key, item: it } = this.ask[slot], def = CATALOG[slot]; this.cutting[slot] = true;
-    this.send({ type: 'dress', id: slot, key, kind: slot, opts: { length: it.length, fit: it.fit, lift: def.feet ? this.deep() : 0, ...(def.feet && this.broad() && { broad: this.broad() }), ...(def.feet && this.gate()?.cut), tops: def.feet && this.tops() }, layer: def.layer, fabric: def.fabric, ease: def.ease, thick: def.thick });
+    this.send({ type: 'dress', id: slot, key, kind: slot, opts: { length: it.length, fit: it.fit, ...(def.opens && { open: it.open, rolled: it.rolled }), lift: def.feet ? this.deep() : 0, ...(def.feet && this.broad() && { broad: this.broad() }), ...(def.feet && this.gate()?.cut), tops: def.feet && this.tops() }, layer: def.layer, fabric: def.fabric, ease: def.ease, thick: def.thick });
     this.still = false;
   }
 
@@ -203,7 +209,7 @@ export class Wardrobe {
     mesh.customDepthMaterial = tuckedDepth(); mesh.customDepthMaterial.side = THREE.DoubleSide;
     if (old) this.bin(old, true);
     this.group.add(mesh);
-    this.worn[m.id] = { mesh, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g) : null, more: CATALOG[m.id].hood ? new Fittings(this.figure, m, g) : CATALOG[m.id].torn ? new Shreds(m, g) : CATALOG[m.id].studded ? new Cutoffs(m, g, mesh.material) : null };
+    this.worn[m.id] = { mesh, key: m.key, cord: m.id === 'shorts' ? drawcord(m, g) : null, more: CATALOG[m.id].hood ? new Fittings(this.figure, m, g) : CATALOG[m.id].opens ? new Shirting(m, g) : CATALOG[m.id].torn ? new Shreds(m, g) : CATALOG[m.id].studded ? new Cutoffs(m, g, mesh.material) : null };
     const { cord } = this.worn[m.id]; if (cord) mesh.add(cord.shadow, cord.mesh); const { more } = this.worn[m.id]; if (more) mesh.add(...more.meshes);
     if (cord) cord.mesh.visible = cord.shadow.visible = !this.hooded;
     this.move(m); this.paint(m.id);
@@ -217,7 +223,7 @@ export class Wardrobe {
     for (const id in cloth) {
       const w = this.worn[id];
       const a = w?.mesh.geometry.getAttribute('aTuck'); if (a?.array.length !== cloth[id].length) continue;
-      a.array.set(cloth[id]); a.needsUpdate = true;
+      a.array.set(cloth[id]); a.needsUpdate = true; const { position, normal } = w.mesh.geometry.attributes; w.more?.press?.(position.array, normal.array);
     }
   }
 
@@ -231,7 +237,7 @@ export class Wardrobe {
 
   paint(slot) {
     const { item } = this.ask[slot], { mesh, cord, more } = this.worn[slot];
-    dye(mesh.material, item.color); if (cord) dye(cord.mesh.material, item.color, 0.35); more?.paint(item);
+    dye(mesh.material, item.color); tinted(mesh.material, item.color); if (cord) dye(cord.mesh.material, item.color, 0.35); more?.paint(item);
     this.stage.invalidate();
   }
 
@@ -279,7 +285,7 @@ export class Wardrobe {
    *  made for this is kept, or the card would throw it out again each time something is taken off. */
   async warm(his) {
     if (!this.stage.renderer.extensions.has('KHR_parallel_shader_compile')) return; // it would hold up the page
-    if (his) sprayed(); // which takes a few seconds to paint
+    if (his) { sprayed(); crested(); } else bleached(); // which take a while to paint
     for (const id of [...CLOTH.filter((k) => CATALOG[k].his === his), 'hood', ...(his ? ['sprayedhood'] : [])]) {
       if (this.warmed.has(id)) continue; this.warmed.add(id);
       const g = new THREE.BufferGeometry(); for (const k of ['position', 'normal']) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(9), 3));

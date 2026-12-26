@@ -2,7 +2,9 @@
 // pixel from where it lies on the pattern, over the cloth from fabric.js. Each garment has a `cut` of its own.
 import * as THREE from 'three';
 import { SINK, sinkBehindCloth, tuck } from './skin.js';
-import { ACROSS, MIST, fabric, mistiness, sprayed, washed } from './fabric.js';
+import { ACROSS, MIST, fabric, mistiness, bleached, crested, sprayed, washed } from './fabric.js';
+import { FROM, HALF, MIDDLE as FRONT, SIDE as ACROSS_, TANKS, TOP } from './tank.js';
+import { AT, FRONT as EDGE, LEAN, OVER, SHIRTS } from './shirt-ways.js';
 import { ARMHOLE, MIDDLE, NECK, PANELS, SIZE as PICTURE, TALL } from './panels.js';
 import { SIDE, SPAN } from './wash.js';
 import { THREAD, denim, trousers } from './sewing.js';
@@ -217,6 +219,94 @@ const MAKE = {
 };
 MAKE.crop = MAKE.hoodie;
 
+// Her tank top: smooth jersey, bound round the neck and arms, with two rows of stitching close together beside the binding and along the hem.
+// The drawing is bleached into it, so it is only colour, and the knit goes on through it. l.z is how far down the cloth is from the neckline.
+const TANK = `
+  uniform sampler2D uDrawn; uniform vec3 uPale, uDeep; uniform float uDot;
+  float cut(vec3 r, vec4 i, vec4 l, float w) {
+    float s = l.x, down = i.z, low = i.w, h = 0., side = l.w - abs(s);
+    float bound = over(.0095 - down, w), t = abs(s) + r.y; h += bound * (.0009 * bump(down - .0046, .0056) + .00030 * mist(vec2(t * 160., down * 60.))) + .8 * seam(down - .0098, t, w, 1.) + sew(down - .0114, t, w, 1.) + sew(down - .0134, t, w, 1.);
+    h += .0004 * over(.0190 - low, w) + sew(low - .0165, s, w, 1.) + sew(low - .0190, s, w, 1.);
+    h += .8 * seam(l.y, r.y, w, step(side, .05) * over(down - .0098, w));
+    // Pulled snug: faint creases drawn in towards the waist at the sides.
+    h += .0011 * mist(vec2(r.y * 60. + 7. * abs(s), r.x > 0. ? 3. : 9.)) * exp(-side / .035) * smoothstep(.02, .06, down);
+    return h;
+  }`;
+MAKE.tank = { cut: TANK, yarn: 'swim', deep: .00012, loose: .0003, uneven: .05, tint: .16, thread: ROUND, light: { roughness: 0.82, sheenRoughness: 0.5, specularIntensity: 0.22 },
+  sizes: ({ half }) => ({ uDrawn: { value: bleached() }, uPale: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() }, uDot: { value: half * 0.93 / HALF } }), tone: `
+        if (vLay.y > 0.) {
+          vec2 p = (vec2(vLay.x, vLay.z) / uDot + vec2(${(FRONT - FROM[0]).toFixed(1)}, ${(TOP - FROM[1]).toFixed(1)})) / ${ACROSS_.toFixed(1)}, px_ = vec2(lx.x, lx.z) / uDot / ${ACROSS_.toFixed(1)}, py_ = vec2(ly.x, ly.z) / uDot / ${ACROSS_.toFixed(1)};
+          if (all(greaterThan(p, vec2(0.))) && all(lessThan(p, vec2(1.)))) {
+            vec3 drawn = textureGrad(uDrawn, p, px_, py_).rgb; float patchy = mist(uv * vec2(240., 190.)), on_ = clamp(drawn.r * (.80 + .34 * patchy + .30 * (yarn.r - .5) * near), 0., 1.);
+            base = mix(base, uDeep * .55 + base * .45, .42 * drawn.b * (1. - drawn.r)); base = mix(base, mix(uPale, uDeep, clamp(drawn.g * 1.1 + .45 * (patchy - .5), 0., 1.)) * (1. + .16 * (yarn.g - .5) * near), on_);
+          }
+        }
+        base = mix(base, base * .62, .75 * clamp(gStitch, 0., 1.));` };
+
+// His long shirt: thin cotton, crinkled along the thread, dyed in clouds of three colours. The design is printed, flocked and stitched on to it (crest.js), so the
+// last two stand up from the cloth. l.x runs from the front edge, or from the middle where it is buttoned, and l.w is how far down the cloth is from the neckline.
+const CLOUDS = `
+  uniform vec3 uCool, uWarm;
+  /** The dye: clouds of it with soft edges, blotted and worn paler here and there. p is in metres, and each piece of cloth took it on its own. */
+  vec3 clouds(vec3 base, vec2 p, float w) {
+    vec2 q = p + .035 * vec2(mist(p * 21.), mist(p * 21. + 40.)); float a = .62 * mist(q * vec2(17., 12.)) + .38 * mist(q * 47. + 9.), b = .6 * mist(q * vec2(15., 9.) + 70.) + .4 * mist(q * 52. + 31.), c = .5 * mist(q * 38. + 5.) + .3 * mist(q * 90. + 3.) + .2 * mist(p * 260.);
+    base = mix(base, uWarm, smoothstep(.32, .72, a)); base = mix(base, uCool, .9 * smoothstep(.38, .76, b)); return base * (.62 + .66 * c) * (.84 + .28 * mist(q * 5. + 17.));
+  }
+  float crinkle(vec2 p, float w) { float n = mist(vec2(p.x * 210. + 3. * mist(p * 30.), p.y * 17.)) + .6 * mist(vec2(p.x * 420. + 2. * mist(p * 60. + 9.), p.y * 34.)); return n * (1. - smoothstep(.0012, .0035, w)); }`;
+const onCrest = (s, down) => `(vec2(${(EDGE[0] - AT[0]).toFixed(1)}, ${(EDGE[1] - AT[1]).toFixed(1)}) + vec2(${s} - ${LEAN} * ${down}, ${down}) / uDot) / vec2(${OVER.map((v) => v.toFixed(1)).join()})`;
+const SHIRT = `${CLOUDS}
+  uniform vec3 uFrom, uAlong, uZip; uniform vec2 uBand; uniform float uDot, uOpen; uniform sampler2D uCrest; uniform vec3 uInk, uPrint, uFlock, uGold; float gDip, gGloss;
+  vec3 onArm(vec3 r, vec4 i) { return vec3(dot(vec3(abs(r.x), r.y, r.z) - uFrom, uAlong), atan(i.y, i.x), length(i.xy)); }
+  float cut(vec3 r, vec4 i, vec4 l, float w) {
+    gStitch = gSeam = gDip = 0.;
+    float s = l.x, down = i.z, low = i.w, h = 0.; bool front = l.y > 0.; float set = (l.z - .5) / 8., arm = over(set, w), body = 1. - arm, high = smoothstep(uFrom.y - .10, uFrom.y - .06, r.y), which = arm > .5 ? (r.x > 0. ? 0. : 17.) : l.y + .012 * high > 0. ? 40. : 71.;
+    vec3 a = onArm(r, i); float turn = abs(a.y), t = arm > .5 ? a.y * .065 : s, run = r.y + r.z, cuffs = arm * (1. - uBand.x), near = step(abs(set), .055);
+    // Cuffs: two layers, stitched all round, with the sleeve gathered into them.
+    float in_ = cuffs * over(uBand.y - low, w), cloth = 1. - in_; h += in_ * .0011 + cuffs * (seam(low - uBand.y, t, w, .45) + sew(low - uBand.y + .0030, t, w, 1.) + sew(low - .0040, t, w, 1.)) + cuffs * cloth * .0030 * mist(vec2(t * 95. + which, 3.)) * exp(-max(low - uBand.y, 0.) / .030);
+    h += body * (.0006 * over(.0080 - low, w) + sew(low - .0070, s, w, 1.));
+    // Seams, each pressed over and stitched down again: the armholes, the shoulders, the sides, and the yoke across the back.
+    h += (seam(set, run, w, near) + sew(-set - .0065, run, w, near) + .0005 * near * body * over(.0065 + set, w));
+    float top_ = l.y - .022; h += body * high * step(abs(top_), .06) * (seam(top_, abs(s), w, 1.) + sew(top_ + .0050, abs(s), w, 1.)) + cloth * body * (1. - high) * (seam(l.y, r.y, w, step(.12, abs(s))) + sew(l.y + .0055, r.y, w, step(.12, abs(s))));
+    h += cloth * arm * (seam((PI - turn) * a.z, a.x, w, step(2.4, turn)));
+    if (!front && arm < .5) { float yoke = r.y - uFrom.y + .035; h += seam(yoke, s, w, 1.) + sew(yoke - .0050, s, w, 1.); float box = over(-yoke, w) * exp(yoke / .11); h += box * (.0022 * bump(abs(s) - .012, .010) - .0016 * bump(s, .009)); }
+    h += body * sew(down - .0040, s, w, 1.);
+    if (front && arm < .5) {
+      // The front edges: buttoned, his left lies over his right. Open, each has its own band.
+      float x = uOpen > .5 ? abs(s) - .0160 : s, on = over(.0165 - abs(x), w), left = s > 0. || uOpen < .5 ? 1. : 0.; h += on * .0008 + sew(x - .0125, r.y, w, 1.) + sew(x + .0125, r.y, w, 1.);
+      if (uOpen < .5) { gDip = max(gDip, .75 * bump(s + .0172, .0016)); h += -.0010 * smoothstep(-.0160, -.0175, s) * exp((s + .0175) / .012); h += .0012 * mist(vec2(r.y * 48., s * 30.)) * exp(-pow((abs(s) - .022) / .016, 2.)); }
+      vec2 p = ${onCrest('s', 'l.w')}; if (all(greaterThan(p, vec2(0.))) && all(lessThan(p, vec2(1.)))) { vec4 d = textureLod(uCrest, p, max(0., log2(w / uDot * 4.))); h += .00055 * d.b + .00075 * d.a; }
+    }
+    // Creases: the crinkle of the cloth itself, along the sleeves most of all, and soft folds in the body and round the elbow.
+    float bent = exp(-pow((a.x / uZip.z - .52) / .16, 2.)), fold = mist(vec2(cos(a.y) * 1.7 + which, a.x * 23. + 2.2 * sin(a.y) + 1.8 * mist(vec2(cos(a.y) + which, a.x * 8.)))), drape = mist(vec2(s * 17. + which + 1.6 * mist(vec2(r.y * 8., which)), r.y * 4.));
+    h += cloth * (arm * (.0065 * fold * (.3 + .7 * bent) + .0042 * mist(vec2(a.y * 5.5 + which + mist(vec2(a.x * 9., which)), a.x * 5.))) + body * .0062 * drape * smoothstep(.09, .17, length(r.xz)));
+    return h + (.00065 + .00045 * arm) * cloth * crinkle(arm > .5 ? vec2(a.y * .065, a.x) : vec2(s, r.y - .85 * abs(l.y) * smoothstep(uFrom.y - .10, uFrom.y - .04, r.y)), w);
+  }`;
+const SHIRTED = `
+        { float arm_ = step(.5, vLay.z); vec2 q = arm_ > .5 ? uv + (vRest.x > 0. ? vec2(3.1, 7.) : vec2(9.3, 2.)) : uv + (vLay.y > 0. ? vec2(vLay.x > (uOpen > .5 ? 0. : -.0168) ? .6 : 0., 0.) : vec2(5., 1.)); float weave_ = 1. + .30 * (yarn.g - .5) * near;
+        base = clouds(diffuseColor.rgb, q, w) * weave_; base *= 1. - .40 * clamp(gSeam, 0., 1.); gGloss = 0.;
+        if (vLay.y > 0. && arm_ < .5) {
+          vec2 p = ${onCrest('vLay.x', 'vLay.w')}, px_ = ${onCrest('(vLay.x + lx.x)', '(vLay.w + lx.w)')} - p, py_ = ${onCrest('(vLay.x + ly.x)', '(vLay.w + ly.w)')} - p;
+          if (all(greaterThan(p, vec2(0.))) && all(lessThan(p, vec2(1.)))) {
+            vec4 d = textureGrad(uCrest, p, px_, py_); float wear_ = clamp(.55 + .75 * mist(uv * 190.) * (.5 + mist(uv * 34. + 8.)) - .35 * yarn.b * near, 0., 1.); // the print has washed out in places, and the thread shows through it
+            base = mix(base, uInk, .88 * d.r * wear_); base = mix(base, uPrint, .80 * d.g * wear_);
+            base = mix(base, uFlock * (.75 + .6 * mist(uv * 2100.) * near + .15), clamp(d.b * 1.05, 0., 1.)); float twine = .5 + .5 * sin((uv.x + uv.y * .55) * 9200.); base = mix(base, uGold * mix(1., .55 + .62 * twine, near), d.a); gGloss = d.a;
+          }
+        }
+        base *= 1. - .55 * clamp(gDip, 0., 1.); base = mix(base, base * 1.30 + .012, .7 * clamp(gStitch, 0., 1.)); }`;
+const inks = () => Object.fromEntries(['uCool', 'uWarm', 'uInk', 'uPrint', 'uFlock', 'uGold'].map((k) => [k, { value: new THREE.Color() }]));
+const COTTON = { yarn: 'plain', deep: .00012, loose: .0006, uneven: 0, tint: 0, light: { roughness: 0.88, sheenRoughness: 0.6, specularIntensity: 0.16 } };
+MAKE.shirt = { ...COTTON, cut: SHIRT, thread: 'l.z > .5 ? vec2(atan(i.y, i.x) * .065, dot(vec3(abs(r.x), r.y, r.z) - uFrom, uAlong)) : vec2(l.x, r.y - .85 * abs(l.y) * smoothstep(uFrom.y - .10, uFrom.y - .04, r.y))', tone: SHIRTED, gloss: 'if (gl_FrontFacing) { roughnessFactor = mix(roughnessFactor, .42, gGloss); }',
+  sizes: ({ zip, low, arm, cuff, rolled, open, chest }) => ({ ...inks(), uCrest: { value: crested() }, uDot: { value: chest / 272 }, uOpen: { value: open ? 1 : 0 }, uBand: { value: new THREE.Vector2(rolled ? 1 : 0, cuff) }, uFrom: { value: new THREE.Vector3(...arm.from) }, uAlong: { value: new THREE.Vector3(...arm.u) }, uZip: { value: new THREE.Vector3(zip, low, arm.len) } }) };
+// Its collar and turned-up cuffs, which are drawn shapes (shirt.js). l is how far along, how far up from the stitched edge, and which piece it is.
+MAKE.shirtpiece = { ...COTTON, thread: 'l.xy', sizes: inks, cut: `${CLOUDS}
+  uniform vec3 uInk, uPrint, uFlock, uGold;
+  float cut(vec3 r, vec4 i, vec4 l, float w) { gStitch = gSeam = 0.; float h = sew(l.y - .0052, l.x, w, 1.) + sew(i.x - .0052, l.y, w, 1.); if (l.z > .5) h += sew(l.y - .0360, l.x, w, 1.); return h + .0024 * mist(vec2(l.x * 40. + l.z * 9., l.y * 22.)) * l.z + .00055 * crinkle(l.z > .5 ? l.xy : l.yx, w); }`,
+  tone: `base = clouds(diffuseColor.rgb, uv + vLay.z * 3.7 + 11., w) * (1. + .30 * (yarn.g - .5) * near); base = mix(base, base * 1.30 + .012, .7 * clamp(gStitch, 0., 1.));` };
+/** What has more colours than the cloth's own gets the rest of them here. */
+export function tinted({ userData: { own } }, color) {
+  if (own.uCool) { const way = Object.values(SHIRTS).find((w) => w.color === color) || SHIRTS.Storm; for (const [k, c] of [['uCool', 'cool'], ['uWarm', 'warm'], ['uInk', 'ink'], ['uPrint', 'pale'], ['uFlock', 'flock'], ['uGold', 'thread']]) own[k].value.set(way[c]); return; }
+  if (!own.uPale) return; const { pale, deep } = Object.values(TANKS).find((w) => w.color === color) || TANKS.Plum; own.uPale.value.set(pale); own.uDeep.value.set(deep); }
+
 // His airbrushed one: a pullover in charcoal marl with a pouch in front. The paint is one picture (spray.js), and `onPicture` says where in it a place is.
 const num = (v) => Number(v).toFixed(5), part = ({ panel: [x, y, w, h], from, size }) => `(vec2(${num(x)}, ${num(y)}) + clamp((p - vec2(${num(from[0])}, ${num(from[1])})) / vec2(${num(size[0])}, ${num(size[1])}), .002, .998) * vec2(${num(w)}, ${num(h)})) / ${num(PICTURE)}`;
 const PAINTED = (where_) => `uniform sampler2D uPaint; uniform vec4 uLie; // where the neck is, how far down the hem, how far out the armholes, and how long the arms
@@ -305,7 +395,7 @@ export function clothMaterial({ id, marks }) {
         vec3 base = diffuseColor.rgb * (1. + ${make.tint.toFixed(3)} * (yarn.g - .5) * near + ${make.uneven.toFixed(3)} * (slow - .5) - .08 * yarn.b * near);
         base *= 1. - .55 * clamp(gSeam, 0., 1.); ${make.tone || 'base = mix(base, base * 1.35 + .008, .8 * clamp(gStitch, 0., 1.));'}
         diffuseColor.rgb = gl_FrontFacing ? base : diffuseColor.rgb * .6;`)
-      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${make.tone === DYE ? 'if (gl_FrontFacing) { metalnessFactor = .9 * clamp(gMetal, 0., 1.); roughnessFactor = mix(roughnessFactor, .42, gMetal); }' : ''}${make.yarn === 'denim' || make.yarn === 'worn' ? 'if (gl_FrontFacing) { metalnessFactor = .85 * gMetal; roughnessFactor = mix(mix(roughnessFactor, .55, gHide), .36, gMetal); }' : ''}`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${make.gloss || ''}${make.tone === DYE ? 'if (gl_FrontFacing) { metalnessFactor = .9 * clamp(gMetal, 0., 1.); roughnessFactor = mix(roughnessFactor, .42, gMetal); }' : ''}${make.yarn === 'denim' || make.yarn === 'worn' ? 'if (gl_FrontFacing) { metalnessFactor = .85 * gMetal; roughnessFactor = mix(mix(roughnessFactor, .55, gHide), .36, gMetal); }' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nif (gl_FrontFacing) ${bend}`);
   };
   return m;

@@ -215,14 +215,14 @@ const jeans = (b, o, { high, at, drop: by, seat, ease = [0.004, 0.014], flute = 
 };
 
 /** How far a place is from the skin itself, and not from the outlines above, which are drawn straight across every hollow. It goes by which way
- *  the skin near it faces, evened out over `soft`. Arms are left out. */
-function skinOf({ P, index, arm }, soft = 0.011) {
+ *  the skin near it faces, evened out over `soft`. Arms are left out, from where `limb` of a point is arm. */
+function skinOf({ P, index, arm }, soft = 0.011, limb = 0.25) {
   const n = P.length / 3, N = new Float32Array(n * 3), C = 0.03, cells = new Map(), key = (i, j, k) => (i + 64) * 65536 + (j + 8) * 256 + k + 64, at = (v) => Math.floor(v / C);
   for (let t = 0; t < index.length; t += 3) {
     const [a, b, c] = [index[t] * 3, index[t + 1] * 3, index[t + 2] * 3], ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     for (const o of [a, b, c]) { N[o] += nx; N[o + 1] += ny; N[o + 2] += nz; }
   }
-  for (let v = 0; v < n; v++) { if (Math.abs(arm[v]) > 0.25) continue; const o = v * 3, l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1; N[o] /= l; N[o + 1] /= l; N[o + 2] /= l; const k = key(at(P[o]), at(P[o + 1]), at(P[o + 2])); if (cells.has(k)) cells.get(k).push(o); else cells.set(k, [o]); }
+  for (let v = 0; v < n; v++) { if (Math.abs(arm[v]) > limb) continue; const o = v * 3, l = Math.hypot(N[o], N[o + 1], N[o + 2]) || 1; N[o] /= l; N[o + 1] /= l; N[o + 2] /= l; const k = key(at(P[o]), at(P[o + 1]), at(P[o + 2])); if (cells.has(k)) cells.get(k).push(o); else cells.set(k, [o]); }
   return (x, y, z) => {
     const i = at(x), j = at(y), k = at(z); let sum = 0, all = 0, best = 1e9, side = 0;
     for (let r = 1; r < 3 && best > 1e8; r++) for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) for (let c = -r; c <= r; c++) for (const o of cells.get(key(i + a, j + b, k + c)) || []) {
@@ -254,22 +254,27 @@ const cutoffs = (b, o, { high, low, side, ease }) => {
  *  cuffs by ribbed bands. `ends` is how low it comes at both ends of Length, `ease` how loose the body is and `arm` the sleeves, close and loose,
  *  `hang` how straight it falls from the chest, `grip` how close the bottom band is, `drop` how far down the arm the sleeves are set in, and `dip` how low the neck is in front. */
 const HEM = 0.042, CUFF = 0.038, DIP = 0.050;
-const hoodie = (b, o, { ends, ease, arm, hang, grip, drop, dip = DIP }) => {
-  const e = mix(...ease, o.fit), full = mix(...arm, o.fit), low = mix(...ends, o.length), top = b.neck + 0.004, tip = b.shoulder[0] + drop, A = b.arm, last = 1 + 0.012 / A.len;
+const hoodie = (b, o, { ends, ease, arm, hang, grip, drop, dip = DIP, shirt }) => {
+  const e = mix(...ease, o.fit), full = mix(...arm, o.fit), low = mix(...ends, o.length), top = b.neck + 0.004, tip = b.shoulder[0] + drop, A = b.arm, last = shirt && o.rolled ? 0.60 : 1 + (shirt ? 0.004 : 0.012) / A.len, deep_ = shirt ? (o.rolled ? 0.050 : 0.064) : CUFF;
   const body = b.torso.copy().reshape((r, y, a, above) => {
     const g = r + 0.007 + e * step(b.shoulder[1] + 0.05, b.armpit - 0.02, y), free = y < b.armpit ? Math.max(g, mix(g, above, hang)) : g;
     return mix(free, Math.min(free, r + grip), step(low + HEM + 0.016, low + HEM - 0.010, y));
   }).lengths();
   // Spare length goes into the sleeves as shallow rings, which slide down and gather above the cuff.
-  const cuff = last - CUFF / A.len, sleeve = (t, a) => { const in_ = step(cuff - 0.05, cuff, t), up = step(0.30, 0.72, t) * (1 - in_); return mix(0.009 + full * step(-0.05, 0.25, t), 0.0075, in_) + up * 0.0100 * Math.sin((t * A.len / 0.060 + 0.35 * Math.sin(a + 1)) * Math.PI * 2); };
+  const cuff = last - deep_ / A.len, sleeve = shirt && o.rolled ? (t, a) => mix(0.009 + full * step(-0.05, 0.25, t), 0.013, step(0.30, last - 0.06, t)) : (t, a) => { const in_ = step(cuff - 0.05, cuff, t), up = step(0.30, 0.72, t) * (1 - in_); return mix(0.009 + full * step(-0.05, 0.25, t), shirt ? 0.0100 : 0.0075, in_) + up * 0.0100 * Math.sin((t * A.len / 0.060 + 0.35 * Math.sin(a + 1)) * Math.PI * 2); };
   const field = (x, y, z) => smin(body.eval(x, y, z), A.eval(x, y, z, sleeve), 0.035);
   // The neck is open in front down to the top of the zip.
-  const ridge = b.shoulder[2] - 0.012, across = b.neckWide + 0.016, neck = (x, y, z) => {
-    const depth = mix(0.014, dip, step(ridge - 0.02, ridge + 0.03, z)), v = Math.max(0, top - y) / depth;
-    return y > top ? Math.max(0.02, 0.02 + y - top) : -(Math.hypot(Math.abs(x) / across, v) - 1) * Math.min(across, depth) * 0.8;
+  const ridge = b.shoulder[2] - 0.012, across = b.neckWide + (shirt ? 0.018 : 0.016), neck = (x, y, z) => {
+    const depth = mix(0.014, dip, step(ridge - (shirt ? 0.03 : 0.02), ridge + (shirt ? 0.085 : 0.03), z)), v = Math.max(0, top - y) / depth, bend = mix(2, 1.25, step(ridge, ridge + 0.05, z)); // nearly a V in front, for a collar
+    return y > top && !shirt ? Math.max(0.02, 0.02 + y - top) /* a shirt is closer at the neck, so its shoulders may be higher than that */ : -((shirt ? ((Math.abs(x) / across) ** bend + v ** bend) ** (1 / bend) : Math.hypot(Math.abs(x) / across, v)) - 1) * Math.min(across, depth) * 0.8;
   };
+  // A shirt has tails: it ends higher at the sides.
+  let out = 0.1; if (shirt) while (out < 0.4 && body.eval(out, low + 0.06, ridge) < 0) out += 0.004;
+  const tail = shirt ? (x) => 0.062 * step(0.48, 1.0, Math.abs(x) / out) : () => 0;
   const end = Object.assign((x, y, z) => { const t = A.t(x, y, z); return t > 0.5 && Math.abs(x) > tip && A.eval(x, y, z) < 0.10 ? (t - last) * A.len : -0.2; }, { cuff: (x, y, z) => (A.t(x, y, z) - last) * A.len });
-  const lower = Object.assign((x, y, z) => (Math.abs(x) > tip && A.t(x, y, z) > 0.3 && A.eval(x, y, z) < 0.10 ? -0.2 : low - y), { hem: true });
+  const lower = Object.assign((x, y, z) => (Math.abs(x) > tip && A.t(x, y, z) > 0.3 && A.eval(x, y, z) < 0.10 ? -0.2 : low + tail(x) - y), { hem: true });
+  // An open shirt is parted down the front, wider towards the hem, and each half keeps all of its cloth.
+  const gap = (y) => (shirt && o.open ? mix(0.017, 0.078, clamp((top - dip - y) / (top - dip - low), 0, 1) ** 0.75) : 0), parted = (x, y, z) => (z > 0.02 ? (gap(y) - Math.abs(x)) * 0.95 : -0.2);
   // Lengths round the body go from the middle, front or back, and are below zero on the right. Up by the shoulders, where the sleeves come in, they are measured along the cloth itself.
   const H = 0.0125, W = 0.01, NX = 46, y0 = b.armpit - 0.06, NY = Math.ceil((top + 0.02 - y0) / H) + 1, maps = [1, -1].map((face) => {
     const arc = new Float32Array(NX * NY), far = new Float32Array(NX * NY);
@@ -280,17 +285,43 @@ const hoodie = (b, o, { ends, ease, arm, hang, grip, drop, dip = DIP }) => {
     return { arc, far };
   });
   const flat = (x, y, z, { arc, far }, face) => { const i = clamp(x / W, 0, NX - 1.001), j = clamp((y - y0) / H, 0, NY - 1.001), p = i | 0, q = j | 0, f = i - p, g = j - q, at = (m) => mix(mix(m[q * NX + p], m[q * NX + p + 1], f), mix(m[(q + 1) * NX + p], m[(q + 1) * NX + p + 1], f), g); return at(arc); };
+  // And for a shirt, how far down the cloth itself each place in front is from the bottom of the neckline.
+  const run = shirt && new Float32Array(NX * NY); if (run) for (let i = 0; i < NX; i++) { const { far } = maps[0], j0 = Math.floor((top - dip - y0) / H); let sum = 0; for (let j = j0; j < NY; j++) { run[j * NX + i] = sum; const a = far[j * NX + i], c = far[Math.min(NY - 1, j + 1) * NX + i]; sum -= a > -0.08 && c > -0.08 ? Math.min(0.03, Math.hypot(H, a - c)) : H; } sum = 0; for (let j = j0; j >= 0; j--) { run[j * NX + i] = sum; const a = far[j * NX + i], c = far[Math.max(0, j - 1) * NX + i]; sum += a > -0.08 && c > -0.08 ? Math.min(0.03, Math.hypot(H, a - c)) : H; } }
+  const down = (x, y) => flat(x, y, 0, { arc: run }) + Math.max(0, y0 - y);
   const part = (x, y, z) => clamp(0.5 + 8 * Math.min(Math.abs(x) - tip, body.eval(x, y, z) - A.eval(x, y, z, sleeve) + 0.012), 0, 1);
   const lay = (x, y, z) => {
-    const p = body.lay(Math.abs(x), y, z), fore = mix(p.fore, z - ridge, step(b.armpit - 0.02, b.armpit + 0.03, y)), round_ = Math.max(0, p.half - p.arc), t = step(b.armpit - 0.045, b.armpit - 0.010, y), up = t > 0 ? flat(Math.abs(x), y, z, maps[fore > -0.012 * step(b.shoulder[1] - 0.10, b.shoulder[1] - 0.06, y) ? 0 : 1]) /* they change over under the seam */ : 0;
-    return [(x < 0 ? -1 : 1) * mix(round_, up, t), fore, part(x, y, z), p.half];
+    const p = body.lay(Math.abs(x), shirt ? Math.max(y, b.crotch + 0.05) : y, z) /* lower down there are only legs to measure */, fore = mix(p.fore, z - ridge, step(b.armpit - 0.02, b.armpit + 0.03, y)), round_ = Math.max(0, p.half - p.arc), t = step(b.armpit - 0.045, b.armpit - 0.010, y), up = t > 0 ? flat(Math.abs(x), y, z, maps[fore > -0.012 * step(b.shoulder[1] - 0.10, b.shoulder[1] - 0.06, y) ? 0 : 1]) /* they change over under the seam */ : 0;
+    return [(x < 0 ? -1 : 1) * (mix(round_, up, t) - gap(y) * step(0, 0.05, fore)), fore, part(x, y, z), shirt ? down(Math.abs(x), y) : p.half];
   };
   let chest = 0.2; for (let x = 0.1; x < 0.4; x += 0.004) { if (part(x, b.armpit + 0.03, maps[0].far[Math.round((b.armpit + 0.03 - y0) / H) * NX + Math.round(x / W)]) >= 0.5) break; chest = flat(x, b.armpit + 0.03, 0, maps[0]); }
   const around = (x, y, z) => { const { dx, dy, dz } = A.out(x, y, z); return [dy * A.u[0] - dx * A.u[1], dz]; }; // across the arm: up, and to the front
-  return { field, lay, part, round: around, rise: top, cuts: [neck, end, lower], hold: 'neck', even: true, close: 0, firm: 0.05, wide: 0.90, marks: { zip: top - dip, low, band: HEM, cuff: CUFF, chest, arm: { from: A.from, u: A.u, len: A.len }, last, hoodie: true, neck: [0, b.neck, ridge] } };
+  return { field, lay, part, round: around, rise: top, cuts: [neck, end, lower, ...(shirt && o.open ? [parted] : [])], hold: 'neck', even: true, close: 0, firm: shirt ? 0.012 : 0.05, wide: 0.90, marks: { zip: top - dip, low, band: HEM, cuff: deep_, chest, ...(shirt && { open: Boolean(o.open), rolled: Boolean(o.rolled), gaps: [gap(top - dip - 0.02), gap(low + 0.1)] }), arm: { from: A.from, u: A.u, len: A.len }, last, hoodie: true, neck: [0, b.neck, ridge] } };
+};
+
+/** A tank top that fits like a second skin: laid on the skin itself, and only drawn a little way across where jersey would be, between the two sides of
+ *  the bust, down the hollow of the back and over the seat. A deep round neck in front, narrow straps, and cut in further behind the arms. */
+const tank = (b, o) => {
+  const bust = fullest(b), scoop = bust + 0.058, off = mix(0.0022, 0.0085, o.fit), low = mix(b.waist + 0.015, b.crotch + 0.030, o.length), skin = (b.snug ||= skinOf(b.skin, 0.011, 0.62)), { lay: flat, tube } = round(b, (r) => r), top = b.shoulder[1] + 0.05, ridge = b.shoulder[2] - 0.012, under = b.armpit - 0.028;
+  const field = (x, y, z) => {
+    const hull_ = b.torso.eval(x, y, z); if (hull_ > 0.05) return hull_; const near = skin(x, y, z); if (near === null) return hull_;
+    const front = step(-0.01, 0.03, z - ridge), high = 0.3 * step(bust + 0.075, bust + 0.130, y), deep = mix(0.006 + 0.3 * step(b.armpit - 0.06, b.armpit, y), mix(0.004, mix(0.016, 0.004, o.fit), step(bust - 0.10, bust - 0.03, y)) + high, front);
+    return smin(near - off, hull_ + deep, 0.014);
+  };
+  // Cut away inside these: 1 at the edge, and less further in.
+  const open = (F) => (x, y, z) => { const f = F(x, y, z), h = 0.002, g = Math.hypot(F(x + h, y, z) - f, F(x, y + h, z) - f, F(x, y, z + h) - f) / h; return clamp(-f / Math.max(g, 3), -0.09, 0.05); };
+  const face = (z) => step(ridge - 0.022, ridge + 0.022, z), strap = 0.060, out = 0.103;
+  const neck = open((x, y, z) => { const d = top - mix(top - 0.075, scoop, face(z)); return Math.max(0, Math.hypot(Math.abs(x) / strap) ** 2.5 + (Math.max(0, top - y) / d) ** 2.5) ** 0.4 - 1; });
+  const arm = open((x, y, z) => { const v = clamp((top - y) / (top - under), 0, 1.5), in_ = mix(0.017, 0.002, face(z)) * step(0.05, 0.45, v) * step(1.02, 0.60, v), wide = 0.085, q = Math.max(0, out + wide - in_ - Math.abs(x)) / wide; return (q ** 2.3 + v ** 2.3) ** (1 / 2.3) - 1; });
+  const cut = (x, y, z) => Math.max(neck(x, y, z), arm(x, y, z));
+  // How far down the cloth itself each place is, below the neckline, as the drawing isn't squeezed where she curves.
+  const { A, L, r, cz, dy } = tube, run = new Float32Array(L * A); for (let i = L - 2; i >= 0; i--) for (let a = 0; a < A; a++) run[i * A + a] = run[(i + 1) * A + a] + Math.hypot(dy, r[(i + 1) * A + a] - r[i * A + a] + (cz[i + 1] - cz[i]) * Math.cos((a / A) * Math.PI * 2));
+  const down = (x, y, z) => { const l = clamp((y - tube.y0) / dy, 0, L - 1.001), i = l | 0, f = l - i, t = ((Math.atan2(x, z - mix(cz[i], cz[i + 1], f)) / (Math.PI * 2)) * A + A) % A, a = Math.floor(t) % A, c = (a + 1) % A, g = t - Math.floor(t), j = Math.round((scoop - tube.y0) / dy), at = (k) => mix(run[k * A + a], run[k * A + c], g) - mix(run[j * A + a], run[j * A + c], g); return mix(at(i), at(i + 1), f); };
+  const lay = (x, y, z) => { const p = flat(x, y, z); return [p[0], z - mix(tube.cz[Math.round(clamp((y - tube.y0) / dy, 0, L - 1))], ridge, step(b.armpit - 0.02, b.armpit + 0.03, y)), down(x, y, z), p[3]]; };
+  return { field, lay, rise: top, cuts: [cut, hem(low)], hold: 'skin', snug: b.armpit + 0.03, even: true, firm: 0.02, close: 0, marks: { half: flat(0.001, bust, 1)[3] } };
 };
 
 const PATTERNS = {
+  tank,
   tube: (b, o) => {
     // Drawn straight across between the two sides of the bust, and falling from it a little way before it meets the ribs.
     const bust = fullest(b), rise = bust + 0.062, ease = mix(0.002, 0.014, o.fit), lean = mix(0.75, 0.10, o.fit) * b.torso.dy, end = mix(bust - 0.075, b.waist + 0.030, o.length);
@@ -314,6 +345,8 @@ const PATTERNS = {
   },
   ...Object.fromEntries(Object.entries(RECIPES).map(([id, r]) => [id, (b, o) => (r.cut.short ? cutoffs : jeans)(b, o, r.cut)])),
   // His is boxy and comes down over his waistband. Hers is cropped: it ends about her waist, and follows her in towards it.
+  // Like it in the body, but a shirt: it falls straight, with tails, and its cuffs, collar and buttons are in shirt.js.
+  shirt: (b, o) => hoodie(b, o, { ends: [b.crotch + 0.075, b.crotch - 0.100], ease: [0.012, 0.050], arm: [0.002, 0.022], hang: 0.9, grip: 0.3, drop: 0.012, dip: 0.066, shirt: true }),
   hoodie: (b, o) => hoodie(b, o, { ends: [b.waist - 0.035, b.crotch - 0.02], ease: [0.012, 0.050], arm: [0.012, 0.044], hang: 0.97, grip: 0.014, drop: 0.030 }),
   // The airbrushed one is a pullover, a little longer and closed in front.
   sprayed: (b, o) => hoodie(b, o, { ends: [b.waist - 0.055, b.crotch - 0.035], ease: [0.014, 0.052], arm: [0.014, 0.046], hang: 0.97, grip: 0.016, drop: 0.030, dip: 0.032 }),
@@ -321,7 +354,7 @@ const PATTERNS = {
 };
 
 // Metres between points of cloth.
-const SPACING = { shorts: 0.0135, tube: 0.0115, skirt: 0.0155, hoodie: 0.0190, sprayed: 0.0190, crop: 0.0175, ...Object.fromEntries(Object.entries(RECIPES).map(([id, r]) => [id, r.spacing])) };
+const SPACING = { shorts: 0.0135, tube: 0.0115, tank: 0.0105, skirt: 0.0155, shirt: 0.0180, hoodie: 0.0190, sprayed: 0.0190, crop: 0.0175, ...Object.fromEntries(Object.entries(RECIPES).map(([id, r]) => [id, r.spacing])) };
 
 const keeper = (p) => (x, y, z) => { let m = -1; for (const c of p.cuts) m = Math.max(m, c(x, y, z)); return m; };
 const cuffsOf = (p) => p.cuts.find((c) => c.cuff)?.cuff;
@@ -369,7 +402,7 @@ export function cutGarment(b, kind, opts) {
     if (p.hold === 'skin') m.pin[i] = mix(0.10, 0.25, step(0.030, 0.004, m.edge[i])); // it goes wherever the skin does
     if (p.hold === 'top') m.pin[i] = m.edge[i] < 0.034 && y > b.hipLine ? 0.25 : 0;
   }
-  m.sleeves = Boolean(p.part);
+  m.sleeves = Boolean(p.part); m.snug = p.snug || 0; // straps lie close from this height up
   m.hem = 9; for (let i = 0; i < n; i++) if (!(m.part?.[i] > 0.4)) m.hem = Math.min(m.hem, m.position[i * 3 + 1]);
   m.firm = p.firm || 0; m.feet = Boolean(p.feet); m.open = Boolean(p.open); // one tube round both legs
   m.marks = { waist: b.waist, crotch: p.crotch ?? b.crotch, rise: p.rise, ...p.marks };
