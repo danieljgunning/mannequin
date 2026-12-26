@@ -7,12 +7,21 @@ import { BAND, clothMaterial } from './tailoring.js';
 import { Surface, Trim, along, gloom } from './cords.js';
 
 // What can be worn, and whose it is. The bikini is drawn by bikini.js; the rest is simulated cloth, where
-// `layer` decides what sits on top of what. `first` is what each starts out in, and `alone` can't be worn with anything else.
+// `layer` decides what sits on top of what. `first` is what each starts out in, `alone` can't be worn with
+// anything else, and `free` goes with everything, even those. One piece for the `legs` takes the place of another, and `feet`
+// is for what reaches down to them, and so has to hang over her shoes.
+// `section` is the heading it hangs under, if not with the rest of the rail. One `shoe` takes the place of another.
 export const CATALOG = {
   bikini: { name: 'Bikini', his: false, first: true, alone: true, color: '#0a7f55' },
   tube: { name: 'Boob tube', his: false, color: '#7db4dc', cloth: true, layer: 0, length: 0.35, fit: 0.20, thick: 0.0014, fabric: 'rib' },
-  skirt: { name: 'Skirt', his: false, color: '#7db4dc', cloth: true, layer: 0, length: 0.30, fit: 0.50, thick: 0.0012, fabric: 'crepe' },
+  skirt: { name: 'Skirt', his: false, color: '#7db4dc', legs: true, cloth: true, layer: 0, length: 0.30, fit: 0.50, thick: 0.0012, fabric: 'crepe' },
+  denims: { name: 'Baggy jeans', his: false, color: '#6d89a8', legs: true, feet: true, cloth: true, layer: 0, length: 0.80, fit: 0.55, thick: 0.0020, fabric: 'denim', ease: 6 }, // hers, made like his
+  boots: { name: 'Watchman boots', section: 'Footwear', shoe: true, his: false, free: true, color: '#5f5b5c' }, // solid, drawn by boots.js
+  loafers: { name: 'Penny loafers', section: 'Footwear', shoe: true, his: false, free: true, color: '#141414' }, // by loafers.js
+  runners: { name: 'Retro runners', section: 'Footwear', shoe: true, his: false, free: true, color: '#1d5a45' }, // by runners.js. The colour is for the trim
+  socks: { name: 'Frilled socks', section: 'Footwear', his: false, free: true, color: '#e9dfca' }, // by socks.js
   shorts: { name: 'Shorts', his: true, first: true, color: '#141414', cloth: true, layer: 0, length: 0.32, fit: 0.45, thick: 0.0013, fabric: 'cotton' },
+  jeans: { name: 'Baggy jeans', his: true, alone: true, color: '#34475f', feet: true, cloth: true, layer: 0, length: 0.90, fit: 0.65, thick: 0.0020, fabric: 'denim', ease: 6 }, // worn instead of the shorts
 };
 const CLOTH = Object.keys(CATALOG).filter((k) => CATALOG[k].cloth);
 
@@ -57,6 +66,23 @@ class Smoother {
     for (let i = 0; i < this.lip.length; i++) for (let k = 0; k < size; k++) out[(this.flat + i) * size + k] = out[this.lip[i] * size + k];
     return out;
   }
+  /** Even out sharp points where folds meet, which thick cloth doesn't have. Each round draws every point in towards those
+   *  round it, then lets it out again by a little more: that takes away what is only a point or two across and leaves broad folds
+   *  as deep as they were. Along an open edge a point goes by its neighbours on that edge, so a hem comes out as one smooth line. */
+  ease(p, times) {
+    const { n, E, e } = this, { pull, from, to } = (this.net ||= (() => {
+      const open = new Uint8Array(n), sum = new Uint8Array(n), from = [], to = [];
+      for (let i = 0; i < E; i++) if (e[i * 4 + 3] < 0) { open[e[i * 4]]++; open[e[i * 4 + 1]]++; }
+      for (let i = 0; i < E; i++) for (const [a, b] of [[e[i * 4], e[i * 4 + 1]], [e[i * 4 + 1], e[i * 4]]]) if (!open[a] || (open[a] === 2 && e[i * 4 + 3] < 0)) { from.push(b * 3); to.push(a * 3); sum[a]++; }
+      return { pull: Float32Array.from(sum, (k) => (k ? 1 / k : 0)), from: Int32Array.from(from), to: Int32Array.from(to) };
+    })()), q = Float32Array.from(p), s = (this.sums ||= new Float32Array(n * 3));
+    for (let t = 0; t < times * 2; t++) {
+      const by = t % 2 ? -0.53 : 0.5; s.fill(0);
+      for (let i = 0; i < to.length; i++) { const a = to[i], b = from[i]; s[a] += q[b]; s[a + 1] += q[b + 1]; s[a + 2] += q[b + 2]; }
+      for (let i = 0, o = 0; i < n; i++, o += 3) { const w = pull[i]; if (w) { q[o] += by * (s[o] * w - q[o]); q[o + 1] += by * (s[o + 1] * w - q[o + 1]); q[o + 2] += by * (s[o + 2] * w - q[o + 2]); } }
+    }
+    return q;
+  }
   /** Turn the lips under by the thickness of the cloth and light them as a rolled edge. */
   turn(p, nor, thick) {
     for (let i = 0; i < this.lip.length; i++) {
@@ -87,7 +113,7 @@ function drawcord({ marks }, g, skin) {
 export class Wardrobe {
   constructor(stage, figure) {
     const { body } = figure;
-    this.stage = stage; this.body = body; this.figure = figure; this.worn = {}; this.ask = {};
+    this.stage = stage; this.body = body; this.figure = figure; this.worn = {}; this.ask = {}; this.cutting = {};
     this.group = new THREE.Group(); figure.group.add(this.group);
     this.worker = new Worker(new URL('./cloth/worker.js', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e) => this[e.data.type](e.data);
@@ -98,31 +124,76 @@ export class Wardrobe {
   send(m, t) { this.worker.postMessage(m, t); }
 
   /** Tell the cloth the body has a new shape or pose. */
-  reshape() { this.stale = true; this.still = false; }
+  reshape(resized = false) { this.stale = true; this.still = false; if (resized) this.pads = null; }
+  /** What is on her feet, for hems to fall over. Says whether that has changed. */
+  over(shoes) {
+    const key = shoes.map(([k]) => k).join(); if (key === (this.shoes ?? '')) return false;
+    this.shoes = key; this.shod = shoes.map(([, s]) => s); this.lies = null; this.reshape(true); return true;
+  }
+  /** How far out from the skin of her feet and ankles that stands at each point. The cloth knows only the body, so it is given one with bigger feet. */
+  pad() {
+    const { posed: P, normals: N, index: I, count } = this.body, out = new Float32Array(count), EVERY = 21;
+    // Which skin each spot on a shoe is nearest to stays much the same as her shape changes, so that is only looked for once.
+    this.lies ||= (() => {
+      const C = 0.03, cells = new Map(), key = (x, y, z) => (Math.floor(x / C) + 50) * 1e4 + (Math.floor(y / C) + 50) * 100 + Math.floor(z / C) + 50, low = (v) => P[v * 3 + 1] < 0.36, tris = [];
+      for (let v = 0; v < count; v++) if (low(v)) { const k = key(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); if (cells.has(k)) cells.get(k).push(v); else cells.set(k, [v]); }
+      for (let i = 0; i < I.length; i += 3) if (low(I[i])) tris.push(I[i], I[i + 1], I[i + 2]);
+      const to = this.shod.map((s) => s.outside().map((S) => Int32Array.from({ length: Math.ceil(S.length / EVERY) }, (_, n) => {
+        const x = S[n * EVERY], y = S[n * EVERY + 1], z = S[n * EVERY + 2]; let best = 0.0025, at = -1;
+        for (let a = -C; a <= C; a += C) for (let b = -C; b <= C; b += C) for (let c = -C; c <= C; c += C) for (const v of cells.get(key(x + a, y + b, z + c)) || []) { const d = (P[v * 3] - x) ** 2 + (P[v * 3 + 1] - y) ** 2 + (P[v * 3 + 2] - z) ** 2; if (d < best) { best = d; at = v; } }
+        return at;
+      })));
+      return { to, tris };
+    })();
+    const { to, tris } = this.lies;
+    this.shod.forEach((s, i) => s.outside().forEach((S, j) => to[i][j].forEach((v, n) => { if (v >= 0) out[v] = Math.max(out[v], (S[n * EVERY] - P[v * 3]) * N[v * 3] + (S[n * EVERY + 1] - P[v * 3 + 1]) * N[v * 3 + 1] + (S[n * EVERY + 2] - P[v * 3 + 2]) * N[v * 3 + 2]); })));
+    // Evened out, never to less than there is, or a gap between two points would let the shoe through.
+    for (let t = 0; t < 3; t++) { const sum = new Float32Array(count), n = new Uint8Array(count); for (let i = 0; i < tris.length; i += 3) for (let k = 0; k < 3; k++) { const a = tris[i + k], b = tris[i + ((k + 1) % 3)]; sum[a] += out[b]; n[a]++; } for (let v = 0; v < count; v++) if (n[v]) out[v] = Math.max(out[v], sum[v] / n[v]); }
+    return out.map((d) => (d > 0.001 ? d + 0.0035 : 0)); // and room for laces, which are finer than the cloth's own points
+  }
   sendBody() {
     this.stale = false;
     this.figure.tick(); // so that what is shown is the body as it is now
     const { positions, posed, shown, shownNormals, joints, top, angle } = this.body, a = positions.slice(), b = shown.slice(), c = shownNormals.slice(), bent = this.figure.poser.on;
-    this.send({ type: 'body', positions: a, posed: b, normals: c, joints, top, angle, bent, stood: bent ? posed.slice() : null }, [a.buffer, b.buffer, c.buffer]);
+    let solid = null; if (this.low && this.shod?.length) { const d = (this.pads ||= this.pad()); solid = shown.slice(); for (let v = 0; v < d.length; v++) if (d[v]) for (let k = 0; k < 3; k++) solid[v * 3 + k] += shownNormals[v * 3 + k] * d[v]; }
+    this.send({ type: 'body', positions: a, posed: b, normals: c, joints, top, angle, bent, stood: bent ? posed.slice() : null, solid, floor: solid ? -this.deep() : 0 }, [a.buffer, b.buffer, c.buffer]);
     this.still = false;
   }
 
+  /** How far below her feet the floor is, with shoes on. */
+  deep() { return Math.max(0, ...(this.shod || []).map((s) => s.lift)); }
+
   /** Make what is worn match the look. */
-  apply(clothes) {
+  apply(clothes = this.wanted) {
+    if (!clothes) return;
+    this.wanted = clothes; const low = CLOTH.some((k) => clothes[k] && CATALOG[k].feet); if (low !== Boolean(this.low)) { this.low = low; this.stale = true; }
     if (this.stale) this.sendBody();
     for (const slot of CLOTH) {
       const it = clothes[slot], def = CATALOG[slot];
       if (!it) { this.drop(slot); continue; }
-      const key = JSON.stringify([it.length, it.fit]);
-      if (this.ask[slot]?.key !== key) {
-        this.ask[slot] = { key };
-        this.send({ type: 'dress', id: slot, key, kind: slot, opts: { length: it.length, fit: it.fit }, layer: def.layer, fabric: def.fabric });
-        this.still = false; this.settle = Math.max(this.settle, 1);
-      }
+      const key = JSON.stringify([it.length, it.fit, def.feet && this.shoes]);
+      const fresh = this.ask[slot]?.key !== key;
+      if (fresh) this.ask[slot] = { key };
       this.ask[slot].item = it;
+      if (fresh) this.order(slot);
       if (this.worn[slot]) this.paint(slot);
     }
     this.stage.invalidate();
+  }
+
+  /** How high her foot is, with what is on it, at every centimetre from 10 behind the middle of her to 25 in front. */
+  tops() {
+    const { posed: P, normals: N, count } = this.body, d = this.shod?.length ? (this.pads ||= this.pad()) : null, out = new Float32Array(36);
+    for (let v = 0; v < count; v++) { const y = P[v * 3 + 1]; if (y > 0.16) continue; const s = d ? d[v] : 0, i = Math.round((P[v * 3 + 2] + N[v * 3 + 2] * s) * 100) + 10; if (i >= 0 && i < 36) out[i] = Math.max(out[i], y + N[v * 3 + 1] * s); }
+    return out;
+  }
+
+  /** Have it cut. Only one at a time, or a quick drag of a slider leaves a queue of them to wait for: the latest is asked for when the last is done. */
+  order(slot) {
+    if (this.cutting[slot]) return;
+    const { key, item: it } = this.ask[slot], def = CATALOG[slot]; this.cutting[slot] = true;
+    this.send({ type: 'dress', id: slot, key, kind: slot, opts: { length: it.length, fit: it.fit, lift: def.feet ? this.deep() : 0, tops: def.feet && this.tops() }, layer: def.layer, fabric: def.fabric });
+    this.still = false; this.settle = Math.max(this.settle, 1);
   }
 
   drop(slot) {
@@ -140,7 +211,9 @@ export class Wardrobe {
   }
 
   cut(m) {
-    if (this.ask[m.id]?.key !== m.key) return; // changed their mind already
+    delete this.cutting[m.id];
+    if (!this.ask[m.id]) return; // changed their mind already
+    if (this.ask[m.id].key !== m.key) this.order(m.id); // worn meanwhile, so that it follows the slider
     const old = this.worn[m.id], sm = new Smoother(m.index, m.rest.length / 3), g = new THREE.BufferGeometry(), N = sm.count;
     const info = new Float32Array(m.edge.length * 4); m.edge.forEach((v, i) => info.set([v, 0, m.head[i], m.tail[i]], i * 4));
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3).setUsage(THREE.DynamicDrawUsage));
@@ -174,7 +247,7 @@ export class Wardrobe {
   move(slot, x) {
     const w = this.worn[slot], p = w.mesh.geometry.getAttribute('position'), n = w.mesh.geometry.getAttribute('normal');
     w.x = x;
-    w.smoother.run(x, p.array); vertexNormals(p.array, w.smoother.skin, n.array); w.smoother.turn(p.array, n.array, CATALOG[slot].thick);
+    const { ease } = CATALOG[slot]; w.smoother.run(ease ? w.smoother.ease(x, ease) : x, p.array); vertexNormals(p.array, w.smoother.skin, n.array); w.smoother.turn(p.array, n.array, CATALOG[slot].thick);
     p.needsUpdate = n.needsUpdate = true; w.mesh.geometry.boundingSphere = null;
     w.cord?.fit(p.array, n.array);
   }

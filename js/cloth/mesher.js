@@ -101,3 +101,79 @@ export function polygonize(field, xs, ys, zs) {
   }
   return { position: Float32Array.from(pos), index: Uint32Array.from(index) };
 }
+
+/**
+ * Lays the net afresh, so that all its triangles are much alike. What comes off the grid has edges from one millimetre to
+ * thirty and points where three triangles meet beside points where twelve do, and cloth pinches into a spike at every one of them.
+ * size(y): how long an edge should be at that height. onto(p, o): puts a point back on the surface.
+ */
+export function even({ position, index }, size, onto, rounds = 4) {
+  const P = Array.from(position), T = Array.from(index), of = [], open = [];
+  for (let v = 0; v < P.length / 3; v++) { of.push([]); open.push(0); }
+  for (let i = 0; i < T.length; i++) of[T[i]].push((i / 3) | 0);
+  const count = (a, b) => { let n = 0; for (const t of of[a]) if (T[t * 3] === b || T[t * 3 + 1] === b || T[t * 3 + 2] === b) n++; return n; };
+  const shared = (a, b) => of[a].filter((t) => T[t * 3] === b || T[t * 3 + 1] === b || T[t * 3 + 2] === b);
+  const third = (t, a, b) => T[t * 3] + T[t * 3 + 1] + T[t * 3 + 2] - a - b;
+  const near = (v) => { const s = new Set(); for (const t of of[v]) for (let k = 0; k < 3; k++) if (T[t * 3 + k] !== v) s.add(T[t * 3 + k]); return s; };
+  const long = (a, b) => Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]);
+  const at = (v) => [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]];
+  const face = (p, q, r) => { const a = q[0] - p[0], b = q[1] - p[1], c = q[2] - p[2], d = r[0] - p[0], e = r[1] - p[1], f = r[2] - p[2], x = b * f - c * e, y = c * d - a * f, z = a * e - b * d, l = Math.hypot(x, y, z) || 1e-12; return [x / l, y / l, z / l, l]; };
+  const alike = (m, n) => m[0] * n[0] + m[1] * n[1] + m[2] * n[2];
+  const swap = (t, a, b) => { for (let k = 0; k < 3; k++) if (T[t * 3 + k] === a) T[t * 3 + k] = b; };
+  const drop = (v, t) => { const i = of[v].indexOf(t); if (i >= 0) of[v].splice(i, 1); };
+  for (let i = 0; i < T.length; i += 3) for (let e = 0; e < 3; e++) { const a = T[i + e], b = T[i + ((e + 1) % 3)]; if (count(a, b) === 1) open[a] = open[b] = 1; }
+  const edges = (act) => { for (let t = 0; t < T.length / 3; t++) for (let e = 0; e < 3; e++) { if (T[t * 3] < 0) break; if (act(T[t * 3 + e], T[t * 3 + ((e + 1) % 3)])) break; } };
+
+  const split = (a, b) => {
+    if (long(a, b) < 1.36 * size((P[a * 3 + 1] + P[b * 3 + 1]) / 2)) return false;
+    const m = of.length, ts = shared(a, b);
+    for (let k = 0; k < 3; k++) P.push((P[a * 3 + k] + P[b * 3 + k]) / 2);
+    of.push([]); open.push(ts.length === 1 ? 1 : 0);
+    for (const t of ts) { const c = third(t, a, b), u = T.length / 3; T.push(T[t * 3], T[t * 3 + 1], T[t * 3 + 2]); swap(t, b, m); swap(u, a, m); drop(b, t); of[b].push(u); of[c].push(u); of[m].push(t, u); }
+    return true;
+  };
+  const merge = (a, b) => {
+    const s = size((P[a * 3 + 1] + P[b * 3 + 1]) / 2); if (long(a, b) > 0.74 * s) return false;
+    const ts = shared(a, b); if (open[a] && open[b] && ts.length !== 1) return false;
+    const [k, r] = open[b] && !open[a] ? [b, a] : [a, b], p = open[a] === open[b] ? at(a).map((v, i) => (v + P[b * 3 + i]) / 2) : at(k), nk = near(k); let both = 0;
+    for (const v of near(r)) if (nk.has(v)) both++; if (both !== ts.length) return false;
+    for (const v of [k, r]) for (const t of of[v]) {
+      if (ts.includes(t)) continue;
+      const c = [0, 1, 2].map((i) => T[t * 3 + i]), was = face(at(c[0]), at(c[1]), at(c[2])), now = face(...c.map((i) => (i === v ? p : at(i))));
+      if (alike(was, now) < 0.5 || now[3] < 0.1 * s * s) return false;
+      for (const i of c) if (i !== v && Math.hypot(P[i * 3] - p[0], P[i * 3 + 1] - p[1], P[i * 3 + 2] - p[2]) > 1.36 * s) return false;
+    }
+    for (const t of ts) { for (let i = 0; i < 3; i++) drop(T[t * 3 + i], t); T[t * 3] = T[t * 3 + 1] = T[t * 3 + 2] = -1; }
+    for (const t of of[r]) { swap(t, r, k); of[k].push(t); } of[r] = [];
+    for (let i = 0; i < 3; i++) P[k * 3 + i] = p[i];
+    return true;
+  };
+  const off = (v, by) => { const d = of[v].length + (open[v] ? 1 : 0) + by - (open[v] ? 4 : 6); return d * d; };
+  const flip = (a, b) => {
+    const ts = shared(a, b); if (ts.length !== 2) return false;
+    let [t, u] = ts; for (let k = 0; k < 3; k++) if (T[u * 3 + k] === a && T[u * 3 + ((k + 1) % 3)] === b) { [t, u] = [u, t]; break; }
+    const c = third(t, a, b), d = third(u, a, b);
+    if (off(a, -1) + off(b, -1) + off(c, 1) + off(d, 1) >= off(a, 0) + off(b, 0) + off(c, 0) + off(d, 0) || count(c, d)) return false;
+    const A = at(a), B = at(b), C = at(c), D = at(d), m = face(A, B, C), n = face(B, A, D), x = face(A, D, C), y = face(D, B, C);
+    if (alike(m, n) < 0.6 || Math.min(alike(m, x), alike(m, y), alike(n, x), alike(n, y)) < 0.5 || Math.min(x[3], y[3]) < 0.25 * Math.min(m[3], n[3])) return false;
+    swap(t, b, d); swap(u, a, c); drop(b, t); drop(a, u); of[d].push(t); of[c].push(u);
+    return true;
+  };
+  const slide = () => {
+    const Q = P.slice();
+    for (let v = 0; v < of.length; v++) {
+      if (!of[v].length) continue;
+      let list = [...near(v)]; if (open[v]) { list = list.filter((w) => open[w] && count(v, w) === 1); if (list.length !== 2) continue; }
+      const c = [0, 0, 0]; for (const w of list) for (let k = 0; k < 3; k++) c[k] += Q[w * 3 + k] / list.length - Q[v * 3 + k] / list.length;
+      let n; if (open[v]) { const [p, q] = list, d = [0, 1, 2].map((k) => Q[q * 3 + k] - Q[p * 3 + k]), l = Math.hypot(...d) || 1; n = d.map((x) => x / l); const s = alike(c, n); for (let k = 0; k < 3; k++) P[v * 3 + k] = Q[v * 3 + k] + n[k] * s * 0.6; continue; }
+      n = [0, 0, 0]; for (const t of of[v]) { const f = face(at(T[t * 3]), at(T[t * 3 + 1]), at(T[t * 3 + 2])); for (let k = 0; k < 3; k++) n[k] += f[k] * f[3]; }
+      const l = Math.hypot(...n) || 1, s = alike(c, n) / l; for (let k = 0; k < 3; k++) P[v * 3 + k] = Q[v * 3 + k] + (c[k] - (n[k] / l) * s) * 0.6;
+      onto(P, v * 3);
+    }
+  };
+  for (let r = 0; r < rounds; r++) { edges(split); edges(merge); edges(flip); slide(); }
+  edges(flip); slide();
+  const keep = new Int32Array(of.length).fill(-1), pos = []; let n = 0;
+  for (let v = 0; v < of.length; v++) if (of[v].length) { keep[v] = n++; pos.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); }
+  return { position: Float32Array.from(pos), index: Uint32Array.from(T.filter((v) => v >= 0), (v) => keep[v]) };
+}

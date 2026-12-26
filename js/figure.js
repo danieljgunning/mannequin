@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { BODY_DEFAULT, calm, calmed, unfold, vertexNormals } from './body.js';
 import { skinMaterial, tuckedDepth } from './skin.js';
-import { Poser, POSES } from './pose.js';
+import { Poser, stance } from './pose.js';
 
 function hull(pts) {
   pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -15,6 +15,8 @@ export class Figure {
     this.stage = stage; this.body = body;
     this.group = new THREE.Group();
     stage.turntable.add(this.group);
+    // Where each point is on his plain body, arms down, for drawing his muscles. The last number leaves the arms out.
+    body.shape({ ...BODY_DEFAULT, form: 1 }); const his = Float32Array.from({ length: body.count * 4 }, (_, i) => (i % 4 < 3 ? body.posed[(i >> 2) * 3 + (i % 4)] : 1 - Math.abs(body.arm[i >> 2])));
     // The rest pose is what tattoos are stored against, so it never changes.
     body.shape(BODY_DEFAULT);
     this.rest = body.positions.slice();
@@ -26,6 +28,7 @@ export class Figure {
     g.setIndex(new THREE.BufferAttribute(body.index, 1));
     g.setAttribute('aShade', new THREE.BufferAttribute(new Float32Array(body.count), 1));
     g.setAttribute('aTuck', new THREE.BufferAttribute(new Float32Array(body.count), 1));
+    g.setAttribute('aHis', new THREE.BufferAttribute(his, 4));
     g.setAttribute('aStood', new THREE.BufferAttribute(body.posed, 3).setUsage(THREE.DynamicDrawUsage));
     this.mesh = new THREE.Mesh(g, skinMaterial());
     this.mesh.customDepthMaterial = tuckedDepth();
@@ -33,37 +36,40 @@ export class Figure {
     this.mesh.frustumCulled = false;
     this.group.add(this.mesh);
     this.scale = 1;
-    this.poser = new Poser(body);
+    this.followers = []; // what is fitted to the body and goes with it into a pose, besides the bikini
+    this.poser = new Poser(body); this.name = 'stand';
     this.buildTape();
   }
 
   shape(b) {
     this.body.shape(b);
     const g = this.mesh.geometry;
-    if (this.poser.pose !== POSES.stand) this.poser.solve();
+    const pose = stance(this.name, b.form); if (this.poser.pose !== pose) { this.move = null; this.poser.strike(pose); this.poser.take(1); } else if (this.poser.on) this.poser.solve(); // he and she stand differently
     this.redraw();
     if (this.form !== b.form) { this.form = b.form; this.body.shade(b.form, g.attributes.aShade.array); g.attributes.aShade.needsUpdate = true; }
     const { fold, crease } = this.mesh.material.userData; fold.value.set(...this.body.fold.curve); crease.value = this.body.fold.clear;
-    const { under, underCrease } = this.mesh.material.userData; under.value.set(...this.body.under.curve); underCrease.value = this.body.under.clear;
+    const { under, underCrease, underMid } = this.mesh.material.userData; under.value.set(...this.body.under.curve); underCrease.value = this.body.under.clear; underMid.value = this.body.under.mid;
+    // His muscles: some on the plain build, all of it at the top of the slider, and softened by weight.
+    const more = (v) => Math.max(0, v); this.mesh.material.userData.brawn.value = b.form > 0.5 ? (0.5 + (b.muscle > 0 ? 0.6 : 0.42) * b.muscle) * (1 - 0.6 * more(b.weight)) * (1 - 0.5 * more(b.belly)) : 0;
     this.scale = b.height / 100 / this.body.top;
     this.stage.bodyScale = b.height / 172;
     this.place();
     this.measure();
     if (this.showing) this.showTape(this.showing);
-    this.onShape?.();
+    this.onShape?.(); for (const f of this.followers) f.fit();
   }
   /** Stand another way. It moves there over a moment, or at once. */
   strike(name, instant = false) {
-    const { poser } = this, pose = POSES[name] || POSES.stand, to = pose === POSES.stand ? 0 : 1;
-    if (to && poser.pose !== pose) { poser.pose = pose; poser.solve(); }
-    if (instant || matchMedia('(prefers-reduced-motion: reduce)').matches) { this.move = null; this.bend(to); } else this.move = { from: poser.amount, to, t0: performance.now() };
+    const { poser } = this, pose = stance((this.name = name), this.form);
+    if (poser.pose !== pose) { poser.strike(pose); this.move = { t0: performance.now() }; }
+    if (instant || matchMedia('(prefers-reduced-motion: reduce)').matches) { this.move = null; this.bend(1); }
     this.stage.invalidate();
   }
-  bend(t) { const { poser } = this; if (t > 0) poser.take(t); else { poser.amount = 0; poser.pose = POSES.stand; } this.redraw(); if (this.showing) this.showTape(this.showing); }
+  bend(t) { this.poser.take(t); this.redraw(); if (this.showing) this.showTape(this.showing); }
   redraw() { this.stale = true; this.stage.invalidate(); }
   /** Called before each picture: put the standing body, with all that is on it, into the pose. */
   tick() {
-    if (this.move) { const { from, to, t0 } = this.move, t = Math.min(1, (performance.now() - t0) / 800); if (t >= 1) this.move = null; this.bend(from + (to - from) * t * t * (3 - 2 * t)); }
+    if (this.move) { const { t0 } = this.move, t = Math.min(1, (performance.now() - t0) / 800); if (t >= 1) this.move = null; this.bend(t * t * (3 - 2 * t)); }
     if (!this.stale) return;
     this.stale = false;
     const { body, poser } = this, g = this.mesh.geometry;
@@ -71,7 +77,7 @@ export class Figure {
     const raw = poser.on ? body.shownNormals.slice() : null; calm(body, body.shownNormals);
     if (raw && unfold(body, body.shown, raw, body.shownNormals)) calm(body, vertexNormals(body.shown, body.index, body.shownNormals));
     g.attributes.position.needsUpdate = g.attributes.aStood.needsUpdate = g.attributes.normal.needsUpdate = true; g.boundingSphere = null;
-    this.onBend?.(poser);
+    this.onBend?.(poser); for (const f of this.followers) f.bend(poser);
   }
   /** Where a spot by the standing body has gone, by the nearest skin. */
   gone(p) {
@@ -82,7 +88,7 @@ export class Figure {
   }
   /** How far each point sits in from the skin, in metres, because something covers it. */
   setTuck(depth) { const a = this.mesh.geometry.getAttribute('aTuck'); a.array.set(depth); a.needsUpdate = true; this.onTuck?.(depth); this.stage.invalidate(); }
-  place() { this.group.scale.setScalar(this.scale); this.stage.invalidate(); }
+  place() { this.group.scale.setScalar(this.scale); this.group.position.y = Math.max(0, ...this.followers.map((f) => f.lift)) * this.scale; this.stage.invalidate(); }
 
   /** The tape pulled snug round the body where it crosses a plane. */
   loop(o, n, want) {

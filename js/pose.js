@@ -1,20 +1,58 @@
 // Ways to stand. Everything is cut, fitted and measured on the plain standing body, and the finished
 // result is bent into the pose here, so a pose never changes the shape or the fit.
-// The spine and head turn by set angles. Hands and feet are given places to be, and the limbs worked out
-// from those, so that they still meet on a longer, fuller or broader figure.
+// The spine and head turn by set angles. Feet are given places to be and arms a way to hang, and the limbs
+// are worked out from those, so that they still stand and clear the body on a longer, fuller or broader figure.
 
 /** Angles in degrees: turn is to her left, bow is forwards, tip is towards her right. Steps and shifts in metres. */
 export const POSES = {
-  stand: { name: 'Standing', view: 'front' },
+  // She stands as she was made. He stands easy: the weight mostly on his right leg, the other foot a little out and forward,
+  // square shoulders, and his arms loose with a soft bend at the elbow.
+  stand: {
+    name: 'Standing', view: 'front',
+    his: {
+      hips: { turn: 4, bow: 0, tip: -2.5, shift: [-0.026, 0, 0] },
+      spine: { turn: -3, bow: -2, tip: 4 },
+      neck: { turn: 5, bow: 1, tip: -1 }, head: { turn: 6, bow: 1, tip: -1 },
+      collar: { L: { turn: 0, tip: 0 }, R: { turn: 0, tip: 0 } },
+      step: { L: { by: [0.050, 0, 0.050], turn: 20 }, R: { by: [-0.014, 0, -0.010], turn: 9 } },
+      arms: {
+        L: { way: [0.13, -0.97, 0.10], reach: 0.965, elbow: [0.55, 0, -0.85], curl: [10, 16, 20, 4] },
+        R: { way: [-0.12, -0.97, 0.05], reach: 0.978, elbow: [-0.5, 0, -0.85], curl: [12, 18, 22, 4] },
+      },
+    },
+  },
   shoulder: {
     name: 'Over the shoulder', view: 'shoulder',
-    hips: { turn: 0, bow: 8, tip: -4, shift: [-0.018, 0, 0] }, // the weight on her right leg
-    spine: { turn: -30, bow: -12, tip: 7 },
-    neck: { turn: -38, bow: 2, tip: -2 }, head: { turn: -29, bow: 5, tip: -3 },
-    collar: { L: { turn: -9, tip: 0 }, R: { turn: -5, tip: 0 } },
-    step: { L: { by: [-0.012, 0, 0.075], turn: 8 }, R: { by: [0, 0, 0], turn: 0 } },
+    hips: { turn: -9, bow: 2, tip: -5, shift: [-0.034, 0, 0.004] }, // the weight on her right leg, and the other hip let down
+    spine: { turn: -24, bow: -4, tip: 8 },
+    neck: { turn: -34, bow: 3, tip: -3 }, head: { turn: -28, bow: 5, tip: -4 },
+    collar: { L: { turn: -4, tip: -2 }, R: { turn: -4, tip: 2 } },
+    step: { L: { by: [0.022, 0, 0.100], turn: 18 }, R: { by: [0.012, 0, 0], turn: 3 } },
+    // Both arms hang loose. `way` is from shoulder to wrist, `reach` how nearly straight, `elbow` where that points, `curl` the fingers.
+    arms: {
+      L: { way: [0.10, -0.97, 0.16], reach: 0.972, elbow: [0.5, 0, -0.85], curl: [2, 5, 4, 0] },
+      R: { way: [-0.12, -0.98, 0.06], reach: 0.962, elbow: [-0.45, 0, -0.9], curl: [4, 8, 6, 2] },
+    },
+  },
+  // Hips pushed forward over long legs, the body leaning away behind them, hands on her hips and a cool look off to one side.
+  lean: {
+    name: 'Hands on hips', view: 'lean', hers: true,
+    hips: { turn: 6, bow: -14, tip: 4, shift: [0.024, 0, 0.100] },
+    spine: { turn: -10, bow: -21, tip: -8 },
+    neck: { turn: -12, bow: 15, tip: 4 }, head: { turn: -14, bow: 13, tip: 3 },
+    collar: { L: { turn: -4, tip: 7 }, R: { turn: 6, tip: -3 } },
+    step: { L: { by: [0.050, 0, -0.010], turn: 24 }, R: { by: [-0.030, 0, 0.085], turn: 6 } },
+    // A hand laid on the skin: the palm `at` one spot, `off` it by its own thickness, and the fingers pointing `to` another. Degrees round from her side
+    // towards the front, and metres up from the hip joint. `elbow` is where that points.
+    arms: {
+      L: { hold: { at: [8, 0.065], to: [42, 0.010], off: 0.029 }, elbow: [0.75, 0.1, -0.75], curl: [-5, -2, -14, -20] },
+      R: { hold: { at: [8, 0.065], to: [42, 0.010], off: 0.029 }, elbow: [-0.80, 0.1, -0.60], curl: [-5, -2, -14, -20] },
+    },
   },
 };
+
+/** The way to stand that goes by this name, on her or on him. */
+export const stance = (name, form) => { let p = POSES[name] || POSES.stand; if (form > 0.5 && p.hers) p = POSES.stand; return (form > 0.5 && p.his) || p; };
 
 const RAD = Math.PI / 180, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], sub = (a, b) => add(a, b, -1);
@@ -43,7 +81,7 @@ const HAND = { long: unit([0, -0.975, 0.2]), thumb: [-0.30, 0.1, 0.95] }, HANG =
 
 export class Poser {
   constructor(body) {
-    this.body = body; this.pose = POSES.stand; this.amount = 0;
+    this.body = body; this.pose = POSES.stand; this.was = null; this.amount = 1; // how far it has gone from `was` to `pose`
     this.names = body.bones.map(([n]) => n); this.up = body.bones.map(([, p]) => p);
     this.at = Object.fromEntries(this.names.map((n, i) => [n, i]));
   }
@@ -99,10 +137,13 @@ export class Poser {
     return at;
   }
 
+  /** Set off for another pose from wherever the body is now. */
+  strike(pose) { this.was = this.on ? this.now(this.amount) : null; this.pose = pose; this.amount = 0; if (pose.hips || this.was) this.solve(); }
   /** Work the pose out for the body as it is now. */
   solve() {
     if (!this.which) this.learn();
-    const { pose, body } = this, C = this.joints(), Q = {}, to = {}; // each bone's turn, and where its joint ends up
+    const { pose, body } = this, C = this.joints(); if (!pose.hips) { this.C = C; this.goal = null; this.take(this.amount); return; } // back to the plain body
+    const Q = {}, to = {}; // each bone's turn, and where its joint ends up
     const go = (b, p) => add(to[b], spin(Q[b], sub(p, C[b]))), set = (b, q, where) => { Q[b] = q; to[b] = where; };
     const child = (b, q) => { const p = this.names[this.up[this.at[b]]]; set(b, mul(Q[p], q), go(p, C[b])); };
 
@@ -111,7 +152,7 @@ export class Poser {
     set('root', hips, base);
     const step = {}; for (const s of ['L', 'R']) step[s] = add(C[`foot.${s}`], pose.step[s].by);
     for (let k = 0; k < 6; k++) for (const s of ['L', 'R']) {
-      const H = go('root', C[`upperleg01.${s}`]), long = 0.9985 * (len(sub(C[`lowerleg01.${s}`], C[`upperleg01.${s}`])) + len(sub(C[`foot.${s}`], C[`lowerleg01.${s}`]))), over = len(sub(H, step[s])) - long;
+      const H = go('root', C[`upperleg01.${s}`]), long = 0.9994 * (len(sub(C[`lowerleg01.${s}`], C[`upperleg01.${s}`])) + len(sub(C[`foot.${s}`], C[`lowerleg01.${s}`]))), over = len(sub(H, step[s])) - long;
       if (over > 0) to.root = add(to.root, [0, -over * 1.02, 0]);
     }
     for (const s of ['L', 'R']) {
@@ -126,8 +167,7 @@ export class Poser {
     // Everything but the arms is where it will be, so now it is known what they must keep clear of.
     for (const b of this.names) if (!Q[b]) child(b, NONE);
     this.settle(C, Q, to, 1);
-    const front = this.front();
-    this.arms(C, Q, to, go, set, child, front);
+    for (const s of ['L', 'R']) this.arm(s, C, Q, to, go, set, child);
     this.finish(C, Q, to);
   }
 
@@ -137,88 +177,67 @@ export class Poser {
     return add(add(a, u, x), unit(add(way, u, -dot(way, u))), h);
   }
 
-  /** How far forward the body comes, looked at from the front. */
-  front() {
-    const { body, turns } = this, P = body.posed, W = 48, wide = new Float32Array(W * 100).fill(-1), q = [0, 0, 0];
-    for (let v = 0; v < body.count; v += 2) { if (Math.abs(body.arm[v]) > 0.05 || P[v * 3 + 1] > 1.4) continue; this.carry(turns, v * 8, P, v * 3, q); const c = Math.floor(q[0] / 0.02) + 24, r = Math.floor(q[1] / 0.02); if (c >= 0 && c < W && r >= 0 && r < 100 && q[2] > wide[r * W + c]) wide[r * W + c] = q[2]; }
-    return ([x, y]) => { const c = Math.floor(x / 0.02) + 24, r = Math.floor(y / 0.02); let z = -1; for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) if (c + i >= 0 && c + i < W && r + j >= 0 && r + j < 100) z = Math.max(z, wide[(r + j) * W + c + i]); return z; };
+  /** How far out to one side the body comes, looked at from there. */
+  side(k) {
+    const { body, turns } = this, P = body.posed, W = 40, wide = new Float32Array(W * 100).fill(-1), q = [0, 0, 0];
+    for (let v = 0; v < body.count; v += 2) { if (Math.abs(body.arm[v]) > 0.05 || P[v * 3 + 1] > 1.4) continue; this.carry(turns, v * 8, P, v * 3, q); const c = Math.floor(q[2] / 0.02) + 20, r = Math.floor(q[1] / 0.02); if (c >= 0 && c < W && r >= 0 && r < 100 && q[0] * k > wide[r * W + c]) wide[r * W + c] = q[0] * k; }
+    return ([, y, z]) => { const c = Math.floor(z / 0.02) + 20, r = Math.floor(y / 0.02); let x = -1; for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) if (c + i >= 0 && c + i < W && r + j >= 0 && r + j < 100) x = Math.max(x, wide[(r + j) * W + c + i]); return x; };
   }
 
-  /** Her right arm hangs in front of the hip, and the left hand comes across to rest on its wrist. */
-  arms(C, Q, to, go, set, child, front) {
-    const extra = this.body.angle - HANG, tilt = about([0, 0, 1], extra), flip = ([x, y, z]) => [-x, y, z];
-    const hand = {}; { const long = spin(tilt, HAND.long), thumb = spin(tilt, HAND.thumb); hand.L = { long, thumb, palm: unit(cross(long, thumb)) }; hand.R = { long: flip(long), thumb: flip(thumb), palm: flip(hand.L.palm) }; }
-    const limb = (s, at, way, long, palm) => {
-      const [u, e, w] = ['upperarm01', 'lowerarm01', 'wrist'].map((b) => `${b}.${s}`), S = go(`clavicle.${s}`, C[u]), l1 = len(sub(C[e], C[u])), l2 = len(sub(C[w], C[e]));
-      const line = sub(at, S), most = (l1 + l2) * 0.985, short = Math.max(0, len(line) - most); if (short) at = add(S, unit(line), most);
-      const E = this.bend(S, at, l1, l2, way);
-      return { s, S, E, W: at, u, e, w, long, palm, short };
-    };
-    const place = (a) => {
-      const { s, S, E, W, u, e, w } = a, d0 = sub(C[e], C[u]), f0 = sub(C[w], C[e]), n0 = cross(d0, f0), d1 = sub(E, S), f1 = sub(W, E), n1 = cross(d1, f1), H = hand[s];
-      // The elbow only bends one way, so the upper arm turns to suit, half of it before the middle.
-      const up = align(d0, n0, d1, n1), plain = mul(swing(spin(Q[`clavicle.${s}`], d0), d1), Q[`clavicle.${s}`]), ud = unit(d1), roll = twist(mul(up, undo(plain)), ud);
-      set(u, mul(about(ud, roll * 0.5), plain), S); set(`upperarm02.${s}`, up, S);
-      const fore = align(f0, n0, f1, n1), fd = unit(f1), palm = align(H.long, H.palm, a.long, a.palm), over = twist(mul(palm, undo(fore)), fd);
-      set(e, mul(about(fd, over * 0.25), fore), E); set(`lowerarm02.${s}`, mul(about(fd, over * 0.65), fore), E); set(w, palm, W);
-      const axis = cross(H.long, H.palm), curl = a.curl || [0, 0, 0, 0];
-      ['fingers1', 'fingers2', 'fingers3'].forEach((b, i) => child(`${b}.${s}`, about(axis, curl[i] * RAD)));
-      child(`thumb1.${s}`, about(axis, curl[3] * RAD)); child(`thumb2.${s}`, NONE);
-    };
-    const reach = (s) => len(sub(C[`lowerarm01.${s}`], C[`upperarm01.${s}`])) + len(sub(C[`wrist.${s}`], C[`lowerarm01.${s}`]));
-    // One arm hangs down and forward from the shoulder. The other hand holds it: palm on the forearm just above the wrist,
-    // thumb up, fingers round the outside.
-    const SR = go('clavicle.R', C['upperarm01.R']), thick = this.girth(C), long = reach('R'), across = [-0.95, -0.16, 0.02];
-    // Round a full tummy the elbow comes forward, and the hand holds higher up.
-    const ELBOW = [[0.85, -0.5, 0.1], [0.8, -0.35, 0.55], [0.6, -0.2, 0.95], [0.75, 0.35, 0.75]], HOLD = [0.80, 0.62, 0.45];
-    const both = (way, elbow, hold) => {
-      const right = limb('R', add(SR, way, long), [-0.55, 0, -0.85], unit([-0.04, -0.97, 0.22]), unit([0.80, 0, -0.60]));
-      const axis = unit(sub(right.W, right.E)), F = between(right.E, right.W, HOLD[hold]), along = unit(add(across, axis, -dot(across, axis) * 0.8)), p = unit(cross(axis, [-1, 0, 0])), palm = p[2] > 0 ? p.map((v) => -v) : p;
-      return { right, left: limb('L', add(add(F, palm, -(thick + 0.016)), along, -0.082), ELBOW[elbow], along, palm) };
-    };
-    // How far the arms sink into the body, and how far short the holding hand falls.
-    const wrong = ({ right, left }) => {
-      let sum = 0;
-      for (const [p, q, r] of [[right.E, right.W, 0.040], [right.W, add(right.W, right.long, 0.15), 0.024], [left.S, left.E, 0.046], [left.E, left.W, 0.044], [left.W, add(left.W, left.long, 0.08), 0.022]]) { let deep = 0; for (let i = 2; i <= 8; i++) { const o = between(p, q, i / 8), z = front(o); if (z > -0.5) deep = Math.max(deep, z + r - o[2]); } sum += deep; }
-      return sum + left.short * 1.5;
-    };
-    // The nearest to the usual place that suits this body, on a coarse search and then a finer one.
-    const usual = [-0.13, -0.86, 0.32]; let best = null;
-    for (const [n, by] of [[3, 0.075], [2, 0.03], [1, 0.015]]) {
-      const from = best, mid = best ? best.way : usual;
-      for (let e = 0; e < ELBOW.length; e++) for (let h = 0; h < HOLD.length; h++) {
-        if (from && (e !== from.e || h !== from.h)) continue;
-        for (let a = -n; a <= n; a++) for (let b = from ? -n : -1; b <= n; b++) for (let c = from ? -n : -1; c <= n; c++) {
-          const way = add(mid, [a * by, b * by, c * by]), l = len(way); if (l > 0.97 || l < 0.5) continue;
-          const far = Math.hypot((way[0] - usual[0]) * 1.3, (way[1] - usual[1]) * 1.3, way[2] - usual[2]) + e * 0.03 + h * 0.05;
-          if (best && far >= best.cost) continue;
-          const cost = far + wrong(both(way, e, h)) * 20;
-          if (!best || cost < best.cost) best = { cost, way, e, h };
-        }
-      }
+  /** A spot on the skin of the hips, where the pose has taken it, and the way it faces. `round` in degrees from the side to the front, `up` from the hip joint. */
+  spot(k, [round, up]) {
+    const { body, turns } = this, P = body.posed, N = body.normals, hip = body.joints['l-upper-leg'], y = hip[1] + up, a = round * RAD, p = [0, 0, 0], n = [0, 0, 0], q = [0, 0, 0], m = [0, 0, 0]; let sum = 0;
+    for (let v = 0; v < body.count; v++) {
+      const o = v * 3, h = (P[o + 1] - y) / 0.008; if (h > 2.5 || h < -2.5 || P[o] * k < 0 || Math.abs(body.arm[v]) > 0.05) continue;
+      const r = (Math.atan2(P[o + 2] - hip[2], P[o] * k) - a) / 0.06; if (r > 2.5 || r < -2.5) continue;
+      const w = Math.exp(-h * h - r * r); this.carry(turns, v * 8, P, o, q, 0, N, m); sum += w; for (let i = 0; i < 3; i++) { p[i] += q[i] * w; n[i] += m[i] * w; }
     }
-    const { right, left } = both(best.way, best.e, best.h);
-    right.curl = [6, 8, 6, 0]; place(right); left.curl = [16, 26, 18, 10]; place(left);
-    this.made = { right, left };
+    return { p: p.map((v) => v / sum), n: unit(n) };
   }
 
-  /** Half the thickness of the forearm near the wrist. */
-  girth(C) {
-    const P = this.body.posed, a = C['lowerarm01.L'], b = C['wrist.L'], line = sub(b, a), l2 = dot(line, line), i = this.at['lowerarm02.L']; let sum = 0, n = 0;
-    for (let v = 0; v < this.body.coarseCount; v++) { if (this.which[v * 4] !== i) continue; const p = [P[v * 3] - a[0], P[v * 3 + 1] - a[1], P[v * 3 + 2] - a[2]], t = dot(p, line) / l2; if (t < 0.7 || t > 0.9) continue; sum += len(add(p, line, -t)); n++; }
-    return n ? sum / n : 0.026;
+  /** An arm hangs loose from the shoulder, only as far out as this body needs, or has its hand on her hip. */
+  arm(s, C, Q, to, go, set, child) {
+    const k = s === 'L' ? 1 : -1, loose = this.pose.arms[s], { hold } = loose, [u, e, w] = ['upperarm01', 'lowerarm01', 'wrist'].map((b) => `${b}.${s}`), side = hold ? null : this.side(k);
+    const tilt = about([0, 0, 1], this.body.angle - HANG), flip = ([x, y, z]) => [x * k, y, z], long = spin(tilt, HAND.long), thumb = spin(tilt, HAND.thumb), H = { long: flip(long), palm: flip(unit(cross(long, thumb))) };
+    const d0 = sub(C[e], C[u]), f0 = sub(C[w], C[e]), S = go(`clavicle.${s}`, C[u]), l1 = len(d0), l2 = len(f0);
+    const limb = (out, on) => { const W = add(S, unit(add(loose.way, [out * k, 0, on])), (l1 + l2) * loose.reach), E = this.bend(S, W, l1, l2, loose.elbow); return { E, W, end: add(W, unit(sub(W, E)), 0.15) }; };
+    // How far it sinks into the body. The top of the arm belongs against the ribs, so that isn't looked at.
+    const sunk = ({ E, W, end }) => { let sum = 0; for (const [p, q, r, from] of [[S, E, 0.040, 5], [E, W, 0.038, 0], [W, end, 0.030, 0]]) { let deep = 0; for (let i = from; i <= 8; i++) { const o = between(p, q, i / 8), x = side(o); if (x > -0.5) deep = Math.max(deep, x + r - o[0] * k); } sum += deep; } return sum; };
+    let best = null, hand = null;
+    const look = (out, on) => { const a = limb(out, on), cost = Math.abs(out) + Math.abs(on) * 0.8 + sunk(a) * 20; if (!best || cost < best.cost) best = { ...a, cost, out, on }; };
+    if (hold) {
+      const a = this.spot(k, hold.at), b = this.spot(k, hold.to), way = sub(b.p, a.p), long = unit(add(way, a.n, -dot(way, a.n))), W = add(add(a.p, a.n, hold.off), long, -0.075); // flat on the skin under the palm
+      best = { W, E: this.bend(S, W, l1, l2, loose.elbow) }; hand = { long, palm: a.n.map((v) => -v) };
+    } else for (let on = -0.08; on < 0.17; on += 0.04) for (let out = -0.06; out < 0.5; out += 0.04) look(out, on);
+    if (!hold) { const { out, on } = best; for (const j of [-0.04, 0, 0.04]) for (let i = -0.03; i < 0.035; i += 0.01) look(out + i, clamp(on + j, -0.08, 0.16)); } // roughly first, then closely round the best
+    const { E, W } = best, n0 = cross(d0, f0), d1 = sub(E, S), f1 = sub(W, E), n1 = cross(d1, f1), collar = Q[`clavicle.${s}`];
+    // The elbow only bends one way, so the upper arm turns to suit, half of it before the middle.
+    const up = align(d0, n0, d1, n1), plain = mul(swing(spin(collar, d0), d1), collar), ud = unit(d1), roll = twist(mul(up, undo(plain)), ud);
+    set(u, mul(about(ud, roll * 0.5), plain), S); set(`upperarm02.${s}`, up, S);
+    // The hand goes on from the forearm, dropping a little, with its palm to the thigh.
+    const fore = align(f0, n0, f1, n1), fd = unit(f1), palm = hand ? align(H.long, H.palm, hand.long, hand.palm) : align(H.long, H.palm, unit(add(fd, [0, -0.35, 0])), spin(part(collar, 0.5), H.palm)), over = twist(mul(palm, undo(fore)), fd);
+    set(e, mul(about(fd, over * 0.25), fore), E); set(`lowerarm02.${s}`, mul(about(fd, over * 0.65), fore), E); set(w, palm, W);
+    const axis = cross(H.long, H.palm);
+    ['fingers1', 'fingers2', 'fingers3', 'thumb1'].forEach((b, i) => child(`${b}.${s}`, about(axis, loose.curl[i] * RAD))); child(`thumb2.${s}`, NONE);
   }
 
   /** Keep each bone's turn from its parent, so the pose can be taken part of the way. */
   finish(C, Q, to) {
-    this.C = C; this.local = this.names.map((b, i) => { const p = this.names[this.up[i]]; return p ? mul(undo(Q[p]), Q[b]) : Q[b]; }); this.shift = sub(to.root, C.root);
+    this.C = C; const local = this.names.map((b, i) => { const p = this.names[this.up[i]]; return p ? mul(undo(Q[p]), Q[b]) : Q[b]; }); const shift = sub(to.root, C.root);
     // Where a joint was moved off its parent, in the parent's own directions.
-    this.slip = this.names.map((b, i) => { const p = this.names[this.up[i]]; return p ? sub(spin(undo(Q[p]), sub(to[b], to[p])), sub(C[b], C[p])) : [0, 0, 0]; });
+    const slip = this.names.map((b, i) => { const p = this.names[this.up[i]]; return p ? sub(spin(undo(Q[p]), sub(to[b], to[p])), sub(C[b], C[p])) : [0, 0, 0]; });
+    this.goal = { local, shift, slip };
     this.take(this.amount);
   }
+  /** Every turn, part of the way between two poses. Either may be the plain body, which has none. */
+  now(t) {
+    const { was, goal } = this, O = [0, 0, 0], a = (k, i) => was?.[k][i], b = (k, i) => goal?.[k][i];
+    return { local: this.names.map((_, i) => { const p = a('local', i) || NONE, q = b('local', i) || NONE; return mul(p, part(mul(undo(p), q), t)); }), slip: this.names.map((_, i) => between(a('slip', i) || O, b('slip', i) || O, t)), shift: between(was?.shift || O, goal?.shift || O, t) };
+  }
   take(t) {
-    this.amount = t; const { C, names, up } = this, Q = {}, to = {};
-    names.forEach((b, i) => { const p = names[up[i]], q = part(this.local[i], t); if (!p) { Q[b] = q; to[b] = add(C[b], this.shift, t); } else { Q[b] = mul(Q[p], q); to[b] = add(to[p], spin(Q[p], add(sub(C[b], C[p]), this.slip[i], t))); } });
+    this.amount = t; if (t >= 1) this.was = null; if (!this.on) return;
+    const { C, names, up } = this, { local, slip, shift } = this.now(t), Q = {}, to = {};
+    names.forEach((b, i) => { const p = names[up[i]], q = local[i]; if (!p) { Q[b] = q; to[b] = add(C[b], shift); } else { Q[b] = mul(Q[p], q); to[b] = add(to[p], spin(Q[p], add(sub(C[b], C[p]), slip[i]))); } });
     this.settle(C, Q, to);
   }
 
@@ -244,7 +263,7 @@ export class Poser {
     return out;
   }
 
-  get on() { return this.amount > 0; }
+  get on() { return Boolean(this.pose.hips ? this.was || this.amount > 0 : this.was); }
   /** The whole skin, moved. */
   whole(P, out) { for (let v = 0, n = this.body.count; v < n; v++) this.carry(this.turns, v * 8, P, v * 3, out, v * 3); }
   /** Points laid on the skin go the way of the three skin points each belongs to. `who` gives those for each point. */

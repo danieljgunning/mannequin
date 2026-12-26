@@ -9,6 +9,7 @@ const DT = 1 / 60;
 // Softness of each kind of link (0 is rigid), plus how it meets air and skin.
 export const FABRICS = {
   cotton: { stretch: 9e-8, shear: 1.4e-6, bend: 2.6e-6, drag: 0.75, grip: 0.42, weight: 1 }, // light, plainly woven
+  denim: { stretch: 6e-8, shear: 1.1e-6, bend: 1.4e-5, drag: 0.45, grip: 0.5, weight: 1 }, // thick, and holds a fold
   crepe: { stretch: 9e-8, shear: 2.4e-6, bend: 3.5e-7, drag: 0.8, grip: 0.36, weight: 1 }, // soft and full of drape
   rib: { stretch: 6e-7, shear: 3e-6, bend: 1.6e-6, drag: 0.3, grip: 0.6, weight: 0.6 }, // stretchy, and close to the skin
 };
@@ -205,6 +206,8 @@ export class Garment {
       const c1 = cot(a, b, c), c2 = cot(a, b, d), c3 = cot(b, a, c), c4 = cot(b, a, d), k = [c3 + c4, c1 + c2, -c1 - c3, -c2 - c4], l = Math.hypot(...k) || 1;
       this.bi.set([a, b, c, d], i * 4); this.bk.set(k.map((v) => v / l), i * 4);
     });
+    // A hem is turned up and sewn down, so it is stiffer than the rest and doesn't curl.
+    this.soft = Float32Array.from(pairs, (e) => { const { tail, firm } = this.mesh; return firm && (tail[e[0]] + tail[e[1]]) / 2 < firm ? 0.03 : 1; });
     this.pins = Int32Array.from([...this.mesh.pin.keys()].filter((i) => this.mesh.pin[i] > 0));
     this.rim = new Uint8Array(n); for (const i of boundaryOf(index, n).keys()) this.rim[i] = 1;
     this.lengths();
@@ -307,13 +310,13 @@ export class Garment {
     if (this.asleep) return;
     this.moved = true;
     this.look(world);
-    const { x, prev, v, n, nor, ea, eb, el, diag, bi, bk, br, near, under, pins, anchor, reach, target, hangs, fabric: F } = this, pin = this.mesh.pin;
+    const { x, prev, v, n, nor, ea, eb, el, diag, bi, bk, br, soft, near, under, pins, anchor, reach, target, hangs, fabric: F } = this, pin = this.mesh.pin;
     const body = world.collider, bp = body.p, bn = body.n, SUB = world.heavy ? 8 : 10, dt = DT / SUB, dt2 = dt * dt;
     const aS = F.stretch / dt2, aH = F.shear / dt2, aB = F.bend / dt2, { spin: w, turn: aw, wind } = world;
     const thick = 0.005 + this.layer * 0.002, room = this.mesh.sleeves ? 0.012 : world.sleeves ? 0.018 : 0, hold = world.grab?.id === this.id ? world.grab : null, damp = 1 - (world.settling ? 4 : this.energy < 0.006 ? 4 + this.age / 90 : 0.8 + Math.max(0, this.age - 150) / 25) * dt, limit = 5 * dt;
     // While spinning and falling back after, layers push firmly and along the smoother outer cloth. At rest that
     // would make them tremble, so there they push gently, along the cloth beneath.
-    const fast = world.firm > 0;
+    const fast = world.firm > 0, ground = 0.004 + (world.floor || 0);
     let energy = 0;
     for (let s = 0; s < SUB; s++) {
       for (let i = 0; i < n; i++) {
@@ -335,7 +338,7 @@ export class Garment {
         x[a] -= dx * k; x[a + 1] -= dy * k; x[a + 2] -= dz * k; x[b] += dx * k; x[b + 1] += dy * k; x[b + 2] += dz * k;
       }
       for (let e = 0; e < bi.length; e += 4) { // every step: skipping any sets the cloth trembling
-        const a = bi[e] * 3, b = bi[e + 1] * 3, c = bi[e + 2] * 3, d = bi[e + 3] * 3, ka = bk[e], kb = bk[e + 1], kc = bk[e + 2], kd = bk[e + 3], z = 1 / (1 + aB), r = br[e >> 2];
+        const a = bi[e] * 3, b = bi[e + 1] * 3, c = bi[e + 2] * 3, d = bi[e + 3] * 3, ka = bk[e], kb = bk[e + 1], kc = bk[e + 2], kd = bk[e + 3], z = 1 / (1 + aB * soft[e >> 2]), r = br[e >> 2];
         // This sum always points out of the fold, so its length is how sharp the fold is.
         const cx = ka * x[a] + kb * x[b] + kc * x[c] + kd * x[d], cy = ka * x[a + 1] + kb * x[b + 1] + kc * x[c + 1] + kd * x[d + 1], cz = ka * x[a + 2] + kb * x[b + 2] + kc * x[c + 2] + kd * x[d + 2];
         const l = Math.sqrt(cx * cx + cy * cy + cz * cz);
@@ -422,7 +425,7 @@ export class Garment {
             x[o] -= tx * k; x[o + 1] -= ty * k; x[o + 2] -= tz * k;
           }
         }
-        if (x[o + 1] < 0.004) x[o + 1] = 0.004;
+        if (x[o + 1] < ground) x[o + 1] = ground;
         for (let a = o; a < o + 3; a++) { let d = x[a] - prev[a]; if (d > limit) d = limit; else if (d < -limit) d = -limit; else if (d !== d) { x[a] = target[a]; d = 0; } v[a] = d / dt; if (d === limit || d === -limit) x[a] = prev[a] + d; }
       }
     }

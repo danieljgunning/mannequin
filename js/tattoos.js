@@ -12,6 +12,14 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const unit = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 const flat = (v, n) => { const d = dot(v, n); return [v[0] - n[0] * d, v[1] - n[1] * d, v[2] - n[2] * d]; };
 
+/** Whether there is ink at or close to a spot of the artwork (0 to 1 across, and up). */
+function where(canvas) {
+  const n = 40, c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(canvas, 0, 0, n, n);
+  const a = g.getImageData(0, 0, n, n).data;
+  return (x, y) => { const i = Math.floor(x * n), j = Math.floor((1 - y) * n); for (let q = Math.max(j - 1, 0); q <= Math.min(j + 1, n - 1); q++) for (let p = Math.max(i - 1, 0); p <= Math.min(i + 1, n - 1); p++) if (a[(q * n + p) * 4 + 3] > 12) return true; return false; };
+}
+
 class Heap {
   constructor() { this.k = []; this.v = []; }
   push(k, v) {
@@ -62,15 +70,20 @@ export class Tattoos {
     return (this.adj = { start, list, tri });
   }
 
+  /** Across and up on the skin at a point, seen from outside. */
+  axes(v) {
+    const n = V(this.man.restNormals, v);
+    let up = flat([0, 1, 0], n);
+    if (Math.hypot(...up) < 0.25) up = flat([0, 0, n[1] > 0 ? -1 : 1], n); // tops of shoulders and feet
+    up = unit(up);
+    return [cross(up, n), up];
+  }
+
   /** Unroll the skin around `seed` out to `radius`; returns the vertices reached. */
   unroll(seed, at, radius) {
     const P = this.man.rest, N = this.man.restNormals, { start, list } = this.neighbours();
     const { dist, uv, frame, stamp, done } = this, pass = ++this.pass, heap = new Heap();
-    const n0 = V(N, seed);
-    let up = flat([0, 1, 0], n0);
-    if (Math.hypot(...up) < 0.25) up = flat([0, 0, n0[1] > 0 ? -1 : 1], n0); // tops of shoulders and feet
-    up = unit(up);
-    const right = cross(up, n0), off = V(P, seed).map((v, k) => v - at[k]);
+    const [right, up] = this.axes(seed), off = V(P, seed).map((v, k) => v - at[k]);
     dist[seed] = 0; stamp[seed] = pass;
     uv[seed * 2] = dot(off, right); uv[seed * 2 + 1] = dot(off, up);
     frame.set(right, seed * 3);
@@ -165,6 +178,7 @@ export class Tattoos {
       it.artKey = key;
       const canvas = await this.art(t.source);
       if (it.artKey !== key || !this.items.has(t.id)) return;
+      it.ink = where(canvas);
       m.map.dispose(); m.map.image = canvas; m.map.needsUpdate = true;
     }
     this.man.stage.invalidate();
@@ -249,8 +263,9 @@ export class Tattoos {
 
   setEditing(v) { this.editing = v; this.select(this.selected ?? null); }
 
-  /** Which tattoo covers this triangle of the body, topmost first. */
+  /** Which tattoo is at this spot on the body, topmost first. Large ones overlap, so one with ink just there comes before one without. */
   hit(face, bary, list) {
+    let near = null;
     for (let i = list.length - 1; i >= 0; i--) {
       const it = this.items.get(list[i].id);
       if (!it?.tris) continue;
@@ -262,11 +277,11 @@ export class Tattoos {
             !(t[q] === face[2] && t[q + 1] === face[0] && t[q + 2] === face[1])) continue;
         const at = (k) => u[face[0] * 2 + k] * bary[0] + u[face[1] * 2 + k] * bary[1] + u[face[2] * 2 + k] * bary[2];
         const x = at(0), y = at(1);
-        if (x > 0 && x < 1 && y > 0 && y < 1) return list[i];
+        if (x > 0 && x < 1 && y > 0 && y < 1) { if (!it.ink || it.ink(x, y)) return list[i]; near ||= list[i]; }
         break;
       }
     }
-    return null;
+    return near;
   }
 }
 export { ART };

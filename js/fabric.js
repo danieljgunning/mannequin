@@ -28,9 +28,9 @@ const knit = (wales, rows) => (u, v) => {
   const x = u * wales, i = Math.floor(x), side = Math.abs(fr(x) - 0.5) * 2, leg = 1 - (2 * side - 1) ** 2, y = v * rows + side * 0.62, j = Math.floor(y), f = fr(y);
   return [clamp((0.25 + 0.75 * leg) * (0.45 + 0.55 * Math.sin(Math.PI * f))), clamp(0.5 + 0.10 * (rnd(j % rows, 7) - 0.5) + 0.08 * (rnd(i, 1) - 0.5) + 0.25 * (leg - 0.6)), 0, uneven(u, v)];
 };
-const KINDS = { plain: twill(104, 88, 1, 0.3), swim: knit(56, 72) };
+const KINDS = { plain: twill(104, 88, 1, 0.3), swim: knit(56, 72), denim: twill(96, 72, 3, 0.9) };
 /** How many metres of cloth one picture covers. */
-export const ACROSS = { plain: 0.034, swim: 0.02 };
+export const ACROSS = { plain: 0.034, swim: 0.02, denim: 0.044 };
 const made = {};
 export function fabric(kind) {
   if (made[kind]) return made[kind];

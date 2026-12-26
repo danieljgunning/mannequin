@@ -1,16 +1,19 @@
-/* Greyscale throughout. The clothes supply every bit of colour on the page. */
+/* Greyscale throughout, apart from the sunset. The clothes supply every other bit of colour on the page. */
 :root {
-  --back: #e6e6e6; --ink: #111; --soft: #4f4f4f; --rule: #9b9b9b; --word: #d3d3d3; --press: #111; --on-press: #fff; --veil: rgb(230 230 230 / .86);
+  --back: #e6e6e6; --ink: #111; --soft: #4f4f4f; --rule: #9b9b9b; --press: #111; --on-press: #fff; --veil: rgb(230 230 230 / .86);
   --edge: clamp(16px, 2.6vw, 44px);
   color-scheme: light;
 }
 [data-mood="spotlight"] {
-  --back: #0a0a0a; --ink: #f4f4f4; --soft: #a2a2a2; --rule: #5d5d5d; --word: #1d1d1d; --press: #f4f4f4; --on-press: #0a0a0a; --veil: rgb(10 10 10 / .82);
+  --back: #0a0a0a; --ink: #f4f4f4; --soft: #a2a2a2; --rule: #5d5d5d; --press: #f4f4f4; --on-press: #0a0a0a; --veil: rgb(10 10 10 / .82);
   color-scheme: dark;
+}
+[data-mood="sunset"] { /* the backdrop itself comes from `sky` in stage.js */
+  --back: #f0bd92; --ink: #1f120c; --soft: #4b2e22; --rule: #97654c; --press: #1f120c; --on-press: #fff3e4; --veil: rgb(240 192 152 / .88);
 }
 * { box-sizing: border-box; margin: 0; min-width: 0; }
 html, body { height: 100%; }
-body { background: var(--back); color: var(--ink); font: 400 15px/1.4 Archivo, "Helvetica Neue", Arial, sans-serif; overflow: hidden; transition: background-color .6s, color .6s; -webkit-font-smoothing: antialiased; }
+body { background: var(--sky, none) var(--back); color: var(--ink); font: 400 15px/1.4 Archivo, "Helvetica Neue", Arial, sans-serif; overflow: hidden; transition: background-color .6s, color .6s; -webkit-font-smoothing: antialiased; }
 button, input, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; text-align: start; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
@@ -23,13 +26,6 @@ button { background: none; border: 0; padding: 0; cursor: pointer; text-align: s
 #stage canvas:active, #stage.pulling canvas { cursor: grabbing; }
 #stage.placing canvas { cursor: crosshair; }
 #stage.over-ink canvas { cursor: move; }
-#stage.over-ring canvas { cursor: ew-resize; }
-#word { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; color: var(--word); transition: color .6s; user-select: none; }
-#word span { display: block; font-size: calc(var(--size, 30) * 1px); line-height: .8; letter-spacing: -.045em; white-space: nowrap; margin-top: -9vh; font-weight: var(--w, 500); font-stretch: calc(var(--s, 96) * 1%); transition: font-weight .35s, font-stretch .35s; }
-#lines { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-#lines path { fill: none; stroke: var(--ink); stroke-width: 1; opacity: .38; transition: opacity .15s; }
-#lines circle { fill: var(--ink); }
-#lines .on path { opacity: 1; }
 #loading { position: absolute; left: 50%; bottom: 14%; translate: -50% 0; color: var(--soft); }
 .ready #loading { display: none; }
 
@@ -142,6 +138,14 @@ h3 { font-size: clamp(27px, 2.5vw, 38px); line-height: 1; font-weight: 800; lett
 .flash [aria-pressed="true"], .flash [aria-pressed="true"]:hover { background: var(--ink); }
 .flash [aria-pressed="true"] canvas { filter: invert(1); }
 [data-mood="spotlight"] .flash [aria-pressed="true"] canvas { filter: none; }
+.sets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 8px; margin-top: 10px; }
+.sets button { display: flex; flex-direction: column; align-items: stretch; padding: 6px 6px 8px; color: var(--soft); text-align: center; line-height: 1.2; transition: background-color .15s; }
+.sets button:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.sets [aria-pressed="true"], .sets [aria-pressed="true"]:hover { color: var(--ink); font-weight: 700; background: none; box-shadow: inset 0 0 0 2px var(--ink); }
+.figures { display: block; aspect-ratio: 4 / 5; margin-bottom: 5px; }
+.figures canvas { width: 100%; height: 100%; display: block; }
+[data-mood="spotlight"] .figures canvas { filter: invert(1); }
+[data-mood="sunset"] .figures canvas { mix-blend-mode: multiply; }
 textarea { width: 100%; margin: 10px 0 8px; padding: 10px; font-size: 18px; border: 1px solid var(--rule); background: none; resize: vertical; }
 .pad { width: 100%; aspect-ratio: 1; margin: 10px 0 6px; background: #fff; touch-action: none; cursor: crosshair; display: block; }
 .placed { list-style: none; padding: 0; margin-bottom: 14px; }
@@ -166,8 +170,6 @@ textarea { width: 100%; margin: 10px 0 8px; padding: 10px; font-size: 18px; bord
   :root { --view: 52svh; }
   body { overflow: hidden; }
   #stage { inset: 0 0 auto; height: var(--view); }
-  #word span { margin-top: -2vh; }
-  #lines { display: none; }
   header { padding-top: max(10px, env(safe-area-inset-top, 0px)); }
   #tools { flex-direction: column; align-items: flex-end; gap: 0; padding-top: 4px; }
   #tools button { padding: 7px 0; }
@@ -190,8 +192,10 @@ textarea { width: 100%; margin: 10px 0 8px; padding: 10px; font-size: 18px; bord
   [data-tab="clothes"] #left { display: flex; flex-direction: row; gap: 22px; overflow-x: auto; margin: 0 calc(-1 * var(--edge)); padding: 0 var(--edge) !important; }
   [data-tab="clothes"] .rack { display: contents; }
   [data-tab="clothes"] .rack h2 { display: none; }
+  [data-tab="clothes"] .rack + .rack h2 { display: block; flex: none; align-self: center; margin: 0; }
   [data-tab="clothes"] .rack button { width: auto; flex: none; white-space: nowrap; }
   .flash { grid-template-columns: repeat(4, 1fr); }
+  .sets { grid-template-columns: repeat(3, 1fr); }
   .chip, .halves .chip { padding: 9px 0; }
   .pad { max-width: 340px; }
   #toast { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: max-content; }

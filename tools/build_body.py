@@ -9,6 +9,9 @@ rigs/default_weights.mhw and targets/. Takes about 30 seconds.
     library.py  reads the model
     form.py     the recipes: what each figure and each end of every slider is made of
     flesh.py    her bust and seat, raised from the skin beneath them
+    fuller.py   the last touch to her seat, on the finished body
+    him.py      the last touch to his whole figure, and his sliders
+    tuck.py     where her seat meets the thigh, on every size of her
     gauge.py    the tape measure the recipes are settled on
     finish.py   makes a figure plain: no nipples, navel or genitals, and a blank face
     stance.py   from the library's pose to a relaxed stand
@@ -27,7 +30,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np  # noqa: E402
 
 import form  # noqa: E402
+from fuller import fuller  # noqa: E402
 import pack  # noqa: E402
+from him import him, his, softener  # noqa: E402
+from tuck import tucked  # noqa: E402
 from gauge import show  # noqa: E402
 from library import JOINTS, Library  # noqa: E402
 from stance import LOWER  # noqa: E402
@@ -71,5 +77,15 @@ if __name__ == "__main__":
         creases.update(lines)
         shapes.update(more)
         show({g: body[g][4], **corners})
+    n = len(body["female"][2])
+    body["female"][0][:n] = fuller(body["female"][0][:n])
+    r, arm = body["male"], body["female"][2]
+    P = him(r[0], body["female"][0], r[3], arm.max(1), JOINTS)
+    body["male"] = (P, pack.light(P, arm, r[3], JOINTS, LOWER), *r[2:])
+    soften = softener(P, arm.max(1), P[n + JOINTS.index("l-shoulder")])
+    shapes = {name: soften(d, name) if his(name) else d for name, d in shapes.items()}
+    her = body["female"]
+    P, shapes = tucked(her[0], shapes, her[3])
+    body["female"] = (P, pack.light(P, arm, her[3], JOINTS, LOWER), *her[2:])
     pack.write({g: r[0] for g, r in body.items()}, {g: r[1] for g, r in body.items()}, shapes, body["female"][2], body["female"][3], JOINTS, body["female"][5], creases, a.out)
     print(f"{time.time() - t:.0f} s")

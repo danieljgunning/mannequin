@@ -1,7 +1,7 @@
 // The tailor. Measures the body into simple tubes, wraps a loose surface round
 // them for each kind of garment, then cuts waist and hem. The result is
 // the garment's rest shape: how big the cloth is before gravity gets hold of it.
-import { polygonize, axis } from './mesher.js';
+import { polygonize, axis, even } from './mesher.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -125,24 +125,34 @@ export function measureBody({ positions: P, arm, joints: J, top }) {
 }
 
 // --- Cuts: negative inside the cloth we keep ---------------------------------
-const hem = (y0) => Object.assign((x, y) => y0 - y, { hem: true });
+/** `arch` says how much higher it is cut at each depth from front to back, for legs that have to fall over a foot. */
+const hem = (y0, arch) => Object.assign(arch ? (x, y, z) => (y0 + arch(z) - y) / Math.hypot(1, (arch(z + 0.005) - arch(z - 0.005)) * 100) : (x, y) => y0 - y, { hem: true });
 const below = (y0) => (x, y) => y - y0;
 // --- Patterns ----------------------------------------------------------------
 // Each returns { field, cuts, hold, lay }. `length` and `fit` run from 0 to 1.
 
-/** A seat and two legs, falling straight from the fullest part, with soft flutes opening towards the hem. */
-const legs = (b, { rise, ease, seat: loose, hang, flute }) => {
+/** A seat and two legs, falling straight from the fullest part, with soft flutes opening towards the hem. `wide` gives the
+ *  least a leg measures from its middle at each height, for legs cut with a shape of their own, and `slack`
+ *  is how deep the rings of spare cloth are towards the hem and `up` how high they reach, for legs longer than he is. They slide down and bunch up on the feet. */
+const legs = (b, { rise, ease, seat: loose, hang, flute, wide, slack = 0, up = 0, low: least = 0, arch = () => 0 }) => {
   const seat = b.torso.copy().reshape((r, y) => r + mix(0.003, 0.007 + loose, step(rise, b.hipLine, y))).lengths();
   const tube = b.leg.copy().reshape((r, y, a, above) => {
     const g = r + 0.007 + ease * step(b.hipLine + 0.03, b.crotch - 0.1, y);
+    if (wide) return Math.max(g, mix(g, wide(y), step(b.crotch + 0.09, b.crotch - 0.03, y)));
     return y < b.crotch ? Math.max(g, mix(g, Math.min(above, 0.125), hang)) : g;
   }, 4).lengths();
   const folds = (x, y, z) => { const a = Math.atan2(z - 0.01, Math.abs(x) - 0.09); return flute * step(b.crotch + 0.05, b.crotch - 0.12, y) * (Math.sin(a * 5 + 0.6 + (x > 0 ? 0 : 0.9)) + 0.4 * Math.sin(a * 8 + 2)); };
+  // Uneven rings, each a little tilted, so that they don't fold like a concertina.
+  const rings = (x, y, z) => {
+    if (!slack || y > up) return 0;
+    const low = least + arch(z), a = Math.atan2(z - 0.01, Math.abs(x) - 0.09) + (x > 0 ? 0 : 2.1), t = (y - low) / 0.072 + 0.40 * Math.sin(a + 0.7) + 0.16 * Math.sin(2 * a + 2.2) + 0.25 * Math.sin((y - low) * 21);
+    return slack * step(up, up * 0.6, y) * step(low + 0.018, low + 0.062, y) * Math.sin(t * Math.PI * 2);
+  };
   const field = (x, y, z) => {
     const s = smax(seat.eval(x, y, z), b.crotch - 0.022 - y, 0.03);
     // A gap that opens below the crotch keeps the two legs apart.
-    const gap = 0.007 + clamp((b.crotch - 0.03 - y) * 0.2, 0, 0.02);
-    const l = smax(tube.eval(Math.abs(x), y, z) - folds(x, y, z), gap - Math.abs(x), 0.008);
+    const gap = 0.007 + clamp((b.crotch - 0.03 - y) * 0.2, 0, 0.02), ring = rings(x, y, z);
+    const l = smax(tube.eval(Math.abs(x), y, z) - folds(x, y, z) - ring, gap + (slack ? Math.max(0, slack - ring) * 0.45 : 0) - Math.abs(x), slack && y < up ? 0.008 + 0.022 * step(up, up * 0.6, y) : 0.008);
     return smin(s, smax(l, y - b.hipLine, 0.03), 0.028);
   };
   const lay = (x, y, z) => {
@@ -160,6 +170,18 @@ const round = (b, shape) => {
 };
 /** How high the fullest part of the bust is. */
 const fullest = (b) => { let best = -9, at = 0; for (let y = b.waist + 0.06; y < b.J['l-shoulder'][1] - 0.06; y += b.torso.dy) { const i = Math.round(y / b.torso.dy), z = b.torso.cz[i] + b.torso.r[i * b.torso.A]; if (z > best) { best = z; at = y; } } return at; };
+
+/** Baggy jeans: low on the hips, dropped between the legs, and wide all the way down. Past the floor, more length is more cloth to
+ *  bunch up. `at` is how wide a leg is at the crotch, the knee and the floor, close and loose, and `lift` how far shoes raise the feet off the floor.
+ *  Once the hem is down by the foot, the front is cut shorter than the back, as a tailor would, to end on top of the foot or shoe (`tops`). Without that the front crumples. */
+const jeans = (b, o, { high, at, drop: by, seat }) => {
+  const rise = mix(b.waist, b.crotch, high), knee = b.J['l-knee'][1], lift = o.lift || 0, more = clamp((o.length - 0.7) / 0.3, 0, 1), low = mix(0.26, 0.020, clamp(o.length / 0.7, 0, 1)) - lift + 0.024 * more, slack = more && mix(0.008, 0.0250, more) * (1 - 0.35 * o.fit * o.fit), up = mix(0.15, 0.42, more) - lift, w = at.map(([a, c]) => mix(a, c, o.fit));
+  const wide = (y) => (y > knee ? mix(w[1], w[0], clamp((y - knee) / (b.crotch - knee), 0, 1)) : mix(w[2], w[1], clamp(y / knee, 0, 1)));
+  const mid = b.leg.cz[Math.round(0.12 / b.leg.dy)], front = mid + w[2] * 0.88, top = o.tops ? o.tops[clamp(Math.round(front * 100) + 10, 0, 35)] : 0;
+  const over = clamp((top - low) * mix(0.80, 1.15, o.fit * o.fit), 0, 0.12) * step(0.14, 0.05, low + lift), arch = over > 0.002 ? (z) => over * step(mid - 0.045, front + 0.01, z) : undefined;
+  const drop = { ...b, crotch: b.crotch - mix(...by, o.fit) }, cut = legs(drop, { rise, ease: mix(0.004, 0.014, o.fit), seat: mix(...seat, o.fit), hang: 1, flute: mix(0.001, 0.0045, o.fit), wide, slack, up, low, arch });
+  return { ...cut, rise, low, crotch: drop.crotch, cuts: [below(rise), hem(low, arch)], hold: 'top', even: true, firm: 0.026, feet: 0.11, close: slack ? up : 0 };
+};
 
 const PATTERNS = {
   tube: (b, o) => {
@@ -183,10 +205,12 @@ const PATTERNS = {
       rise, cuts: [below(rise), hem(mix(b.crotch - 0.045, b.J['l-knee'][1] + 0.02, o.length))], hold: 'top',
     };
   },
+  jeans: (b, o) => jeans(b, o, { high: 0.24, at: [[0.090, 0.136], [0.076, 0.134], [0.070, 0.126]], drop: [0.004, 0.040], seat: [0.005, 0.024] }),
+  denims: (b, o) => jeans(b, o, { high: 0.22, at: [[0.086, 0.128], [0.078, 0.134], [0.076, 0.134]], drop: [0.003, 0.028], seat: [0.004, 0.018] }), // hers
 };
 
 // Metres between points of cloth.
-const SPACING = { shorts: 0.0135, tube: 0.0115, skirt: 0.0155 };
+const SPACING = { shorts: 0.0135, tube: 0.0115, skirt: 0.0155, jeans: 0.0190, denims: 0.0185 };
 
 /** Cut a garment for this body. Returns the mesh in the body's unposed space. */
 export function cutGarment(b, kind, opts) {
@@ -197,10 +221,17 @@ export function cutGarment(b, kind, opts) {
   const field = { prepare: (x, y, z, R) => { block = R * 1.2; }, eval: (x, y, z) => { const f = p.field(x, y, z) * 0.4, far = 0.05 + block; block = 0; return keep(x, y, z) > far ? Math.max(f, 0.3) : f; } };
   const s = SPACING[kind], X = 0.42, Z = 0.42, Y = p.rise + 0.08;
   // Mirror the grid about the centre line so both sides are cut alike.
-  const half = Array.from(axis(s / 2, X, s)), xs = Float64Array.from([...half.map((v) => -v).reverse(), ...half]), ys = axis(-0.03, Y, s), zs = axis(-Z, Z, s);
+  const half = Array.from(axis(s / 2, X, s)), xs = Float64Array.from([...half.map((v) => -v).reverse(), ...half]), ys = axis(-0.03 - (opts.lift || 0), Y, p.close ? (y) => (y < p.close ? s * 0.62 : s) : s), zs = axis(-Z, Z, s);
   const raw = polygonize(field, xs, ys, zs);
-  const m = largest(trim(raw, keep, s), 1);
-  relax(m, 7);
+  let m = largest(trim(raw, keep, s), 1);
+  if (p.even) {
+    const put = (P, o) => { // back on to the surface, a little at a time where it curves sharply
+      const x = P[o], y = P[o + 1], z = P[o + 2], h = 0.0012, f = p.field(x, y, z), a = (p.field(x + h, y, z) - f) / h, b = (p.field(x, y + h, z) - f) / h, c = (p.field(x, y, z + h) - f) / h, g = a * a + b * b + c * c;
+      if (g > 0.05) { const t = clamp(f / g, -0.003, 0.003); P[o] -= a * t; P[o + 1] -= b * t; P[o + 2] -= c * t; }
+    };
+    m = even(m, (y) => s * mix(p.close ? 0.86 : 1, 1, step(p.close, p.close + 0.12, y)), put);
+  }
+  relax(m, p.even ? 4 : 7);
   const n = m.position.length / 3;
   m.edge = new Float32Array(n); m.pin = new Float32Array(n); m.lay = new Float32Array(n * 4);
   // Distances from the waistband and from the hem, for finishing details.
@@ -215,10 +246,10 @@ export function cutGarment(b, kind, opts) {
     if (p.hold === 'top') m.pin[i] = m.edge[i] < 0.034 && y > b.hipLine ? 0.25 : 0;
   }
   // How far inside the garment a point of the body is, whatever else is on top.
-  m.covers = (x, y, z, arm) => (arm > 0.3 ? -1 : -keep(x, y, z));
+  m.covers = (x, y, z, arm) => (arm > 0.3 ? -1 : p.feet > y ? Math.min(-keep(x, y, z), -p.field(x, y, z)) : -keep(x, y, z)); // toes stick out in front of a hem
   m.hem = 9; for (let i = 0; i < n; i++) m.hem = Math.min(m.hem, m.position[i * 3 + 1]);
-  m.open = Boolean(p.open); // one tube round both legs
-  m.marks = { waist: b.waist, crotch: b.crotch, rise: p.rise };
+  m.firm = p.firm || 0; m.feet = Boolean(p.feet); m.open = Boolean(p.open); // one tube round both legs
+  m.marks = { waist: b.waist, crotch: p.crotch ?? b.crotch, rise: p.rise };
   return m;
 }
 

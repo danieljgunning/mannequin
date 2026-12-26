@@ -25,7 +25,7 @@ def light(P, arm, quads, joints, lower):
 
 def write(bodies, lights, shapes, arm, quads, joints, bones, creases, out=OUT):
     """Bodies and shapes hold the mesh first and then one point per joint, in metres."""
-    blob, header = bytearray(), {"vertices": len(arm), "joints": list(joints), "quads": len(quads), "shapes": []}
+    blob, header = bytearray(), {"vertices": len(arm), "joints": list(joints), "quads": len(quads), "shapes": [], "fuller": True, "him": True, "tuck": True}  # fuller.py and tuck.py have been over her, and him.py over him
 
     def add(a):
         while len(blob) % 4:

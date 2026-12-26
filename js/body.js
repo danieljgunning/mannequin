@@ -83,7 +83,7 @@ export class BodyModel {
     this.posed = new Float32Array(this.count * 3);
     this.normals = new Float32Array(this.count * 3);
     this.fold = { curve: [0, 0, 0, 0], clear: 0 }; // the crease, for the skin to draw
-    this.under = { curve: [0, 0, 0, 0], clear: 0 }; // and the fold under her bust
+    this.under = { curve: [0, 0, 0, 0], clear: 0, mid: 0.085 }; // and the fold under her bust, with how far out its middle is
     this.shown = new Float32Array(this.count * 3); // posed, then bent into the chosen pose: what is drawn
     this.shownNormals = new Float32Array(this.count * 3);
     this.joints = {};
@@ -226,28 +226,38 @@ export class BodyModel {
     for (let r = 0; r < 4; r++) for (let q = 0; q < 4; q++) if (q !== r) { const f = M[q][r] / M[r][r]; for (let c = r; c < 5; c++) M[q][c] -= f * M[r][c]; }
     return M.map((m, r) => m[4] / m[r]);
   }
-  /** The fold under her bust, where its underside meets the ribs. The body bends in there, so it is looked for on the skin
-   *  itself, column by column: the more it bends, the clearer the fold. */
+  /** The fold under her bust. It belongs in the shadow, where the underside turns in most steeply, and not a centimetre lower
+   *  where the skin levels off on the ribs. That is looked for on the skin itself, column by column, and only beneath the breast.
+   *  How sharply the body bends in there says how clear the fold is. */
   drawUnder(form) {
     const P = this.positions, top = this.joints['l-shoulder'][1], fold = this.under; fold.clear = 0; if (form > 0.5) return;
     this.front ||= Uint32Array.from({ length: this.count }, (_, v) => v).filter((v) => Math.abs(this.arm[v]) < 0.2 && P[v * 3] > 0 && P[v * 3 + 2] > 0.02);
     const near = this.front.filter((v) => P[v * 3 + 1] < top - 0.07 && P[v * 3 + 1] > top - 0.26);
-    const M = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]), STEP = 0.0025, FROM = top - 0.225, N = 48, S = 4, mid = [], found = [];
-    for (let x = 0.03; x < 0.125; x += 0.01) {
+    const M = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]), STEP = 0.0025, FROM = top - 0.225, N = 48, S = 4, T = 2, sharp = [], mid = (fold.mid = this.breast(near));
+    for (let k = -4; k <= 4; k++) {
+      const x = mid * (1 + k * 0.1);
       const sum = new Float64Array(N), share = new Float64Array(N);
       for (const v of near) {
         const a = (P[v * 3] - x) / 0.009; if (a > 2.5 || a < -2.5) continue; const at = (P[v * 3 + 1] - FROM) / STEP;
         for (let i = Math.max(0, Math.ceil(at - 6)); i <= Math.min(N - 1, at + 6); i++) { const w = Math.exp(-a * a - (((at - i) * STEP) / 0.006) ** 2); sum[i] += w * P[v * 3 + 2]; share[i] += w; }
       }
-      const bend = (i) => (share[i - S] > 1e-3 && share[i] > 1e-3 && share[i + S] > 1e-3 ? sum[i - S] / share[i - S] + sum[i + S] / share[i + S] - (2 * sum[i]) / share[i] : 0);
-      // Every bend has a say, the sharpest by far the most, so the fold slides and never jumps as the body changes.
-      let best = 0, all = 0, y = 0; for (let i = S; i < N - S; i++) { const b = Math.max(0, bend(i)), w = b ** 4; best = Math.max(best, b); all += w; y += w * (FROM + STEP * i); }
-      if (x > 0.055 && x < 0.105) mid.push(best); if (all) found.push([x * 10, y / all, best]);
+      const deep = (i) => (share[i] > 1e-3 ? sum[i] / share[i] : NaN), some = (v) => Math.max(0, v || 0); // nothing where there is no skin
+      // Every slope has a say, the steepest by far the most, so the fold slides and never jumps as the body changes.
+      let best = 0, all = 0, y = 0;
+      for (let i = S; i < N - S; i++) { best = Math.max(best, some(deep(i - S) + deep(i + S) - 2 * deep(i))); const w = some(deep(i + T) - deep(i - T)) ** 6; all += w; y += w * (FROM + STEP * i); }
+      if (k > -4 && k < 3) sharp.push(best); if (!all) continue;
+      const q = x * 10, t = [1, q, q * q, q * q * q, y / all], w = 30 * (1 - (k / 6) ** 2); for (let r = 0; r < 4; r++) for (let e = 0; e < 5; e++) M[r][e] += w * t[r] * t[e];
     }
-    // At the ends it may find the edge of the ribs instead, so what lies far from the middle of the fold counts for little.
-    let level = 0, sum = 0; for (const [q, y, best] of found) if (q > 0.55 && q < 1.05) { level += y * best; sum += best; }
-    for (const [q, y, best] of found) { const t = [1, q, q * q, q * q * q, y], w = best * 100 * Math.exp(-(((y - level / (sum || 1)) / 0.022) ** 4)); for (let r = 0; r < 4; r++) for (let e = 0; e < 5; e++) M[r][e] += w * t[r] * t[e]; }
-    fold.clear = clamp((mid.reduce((a, b) => a + b, 0) / mid.length - 0.003) / 0.012, 0, 1); if (fold.clear) fold.curve = this.through(M);
+    fold.clear = clamp((sharp.reduce((a, b) => a + b, 0) / sharp.length - 0.003) / 0.012, 0, 1); if (fold.clear) fold.curve = this.through(M);
+  }
+  /** How far out the middle of a breast is, by where its side drops off. It comes out where the bikini has it (`breast()` there), but is
+   *  needed whatever she wears. */
+  breast(near) {
+    const P = this.positions; let tip = near[0]; for (const v of near) if (P[v * 3 + 2] > P[tip * 3 + 2]) tip = v;
+    const level = near.filter((v) => Math.abs(P[v * 3 + 1] - P[tip * 3 + 1]) < 0.015);
+    const deep = (x) => { let sum = 0, all = 1e-9; for (const v of level) { const w = Math.exp(-(((P[v * 3] - x) / 0.004) ** 2) - ((P[v * 3 + 1] - P[tip * 3 + 1]) / 0.007) ** 2); sum += w * P[v * 3 + 2]; all += w; } return sum / all; };
+    let edge = 0.09; while (edge < 0.17 && deep(edge - 0.005) - deep(edge + 0.005) < 0.012) edge += 0.001;
+    return edge * 0.72;
   }
 
   /** Full thighs press together at the middle instead of passing through each other. */

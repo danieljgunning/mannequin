@@ -1,15 +1,20 @@
 // The studio: renderer, camera, floor, turntable and lights. Everything here is
-// neutral grey, so the only colour on the page is the clothes.
+// neutral grey, so the only colour on the page is the clothes. The exception is the sunset, which the owner asked for.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Leaders } from './leaders.js';
 
 // three.js softens a shadow with five looks at random, which leaves its edge grainy. Many looks, evenly spread, leave it smooth.
 THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(/float phi = interleavedGradientNoise[^;]*;\s*shadow = \([\s\S]*?\) \* 0\.2;/,
   'shadow = 0.; for (int i = 0; i < 32; i++) shadow += texture(shadowMap, vec3(shadowCoord.xy + vogelDiskSample(i, 32, 0.) * radius, shadowCoord.z)) * (1. - (float(i) + .5) / 32.) / 16.;');
 
 export const MOODS = {
-  studio: { back: '#e9e9e9', pool: '#ffffff', exposure: 1.0, env: 0.56, key: 62, keyPos: [2.7, 3.7, 2.7], angle: 0.42, fill: 7, rim: 26, beam: 0, shadow: 0.62, ink: '#111111' },
-  spotlight: { back: '#0b0b0b', pool: '#575757', exposure: 1.05, env: 0.20, key: 80, keyPos: [1.2, 4.6, 2.9], angle: 0.27, fill: 2.2, rim: 44, beam: 0.13, shadow: 0.9, ink: '#ffffff' },
+  studio: { back: '#e9e9e9', pool: '#ffffff', exposure: 1.0, env: 0.56, key: 62, keyPos: [2.7, 3.7, 2.7], angle: 0.42, fill: 7, rim: 26, beam: 0, shadow: 0.62 },
+  spotlight: { back: '#0b0b0b', pool: '#575757', exposure: 1.05, env: 0.20, key: 80, keyPos: [1.2, 4.6, 2.9], angle: 0.27, fill: 2.2, rim: 44, beam: 0.13, shadow: 0.9 },
+  // A low sun from one side, with the cool of the evening sky filling in the other. `sky` is the backdrop from top to bottom,
+  // `dusk` the colour its shadow falls in on the floor, and `tint` the light of the key, the two rims, the fill and the reflections.
+  sunset: { back: '#f0bd92', sky: ['#cf9da0', '#e8ab8c 38%', '#f7cb93 70%', '#eeb383'], pool: '#ffe2b0', exposure: 1.0, env: 0.62, key: 92, keyPos: [3.3, 2.45, 3.0], angle: 0.42, fill: 13, rim: 40, beam: 0, shadow: 0.6, dusk: '#6b3440',
+    tint: { key: '#ffcb9c', rimL: '#ff9d74', rimR: '#ffcf96', fill: '#d3c0ea', room: '#ffe7d3' } },
 };
 
 export const VIEWS = {
@@ -17,7 +22,9 @@ export const VIEWS = {
   side: { target: [0, 0.86, 0], from: [1, 0.08, 0.02], fit: 2.12 },
   back: { target: [0, 0.86, 0], from: [0, 0.1, -1], fit: 2.12 },
   shoulder: { target: [0, 0.86, 0], from: [0, 0.08, 1], fit: 2.12, turn: 2.48 }, // she turns away on the turntable, so the light still falls on what is seen
+  lean: { target: [0, 0.86, 0], from: [0, 0.03, 1], fit: 2.12, turn: -0.85 }, // from low down and half to the side, which shows the lean
   close: { target: [0, 1.22, 0], from: [0.3, 0.08, 1], fit: 1.05 },
+  feet: { target: [0.01, 0.15, 0.04], from: [0.85, 0.34, 0.85], fit: 0.56 }, // what Close shows while something for them is picked
 };
 
 export class Stage {
@@ -43,6 +50,7 @@ export class Stage {
     this.spin = 0; // turning speed
     this.bodyScale = 1;
     this.buildFloor();
+    this.leaders = new Leaders(); this.scene.add(this.leaders.mesh);
     this.buildLights();
     this.setMood('studio');
     this.resize();
@@ -56,36 +64,29 @@ export class Stage {
 
   buildFloor() {
     // One disc that melts into the backdrop, so there is no horizon.
-    this.floorUniforms = { uPool: { value: new THREE.Color() }, uShadow: { value: 0.6 } };
+    this.floorUniforms = { uPool: { value: new THREE.Color() }, uShadow: { value: 0.6 }, uDusk: { value: new THREE.Color() } };
     const mat = new THREE.ShadowMaterial({ transparent: true, depthWrite: false });
     mat.toneMapped = false;
     mat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.floorUniforms);
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vFloor;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFloor = position.xz;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vFloor; uniform vec3 uPool; uniform float uShadow;')
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vFloor;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFloor = position.xz;')
+        // Skin and cloth look for their shadow from a little way off themselves, so as not to shade themselves. The floor throws none,
+        // and there that would leave a pale gap between the feet and where their shadow starts.
+        .replace('#include <shadowmap_vertex>', THREE.ShaderChunk.shadowmap_vertex.replace('shadowWorldNormal * spotLightShadows[ i ].shadowNormalBias', 'vec3(0.)'));
+      s.fragmentShader = s.fragmentShader.replace('#include <shadowmask_pars_fragment>', THREE.ShaderChunk.shadowmask_pars_fragment.replace('spotLight.shadowBias', '0.'))
+        .replace('#include <common>', '#include <common>\nvarying vec2 vFloor; uniform vec3 uPool; uniform vec3 uDusk; uniform float uShadow;')
         .replace(/gl_FragColor = vec4\( color, opacity \* \( 1\.0 - getShadowMask\(\) \) \);/, `
           float d = length(vFloor), lit = 1. - smoothstep(.5, 2.5, d);
           lit = lit * lit * (3. - 2. * lit);
           float contact = .34 * exp(-pow(d / .3, 2.));
           float shade = uShadow * (1. - (1. - (1. - getShadowMask()) * (.3 + .7 * lit)) * (1. - contact)) * (1. - smoothstep(2.2, 4.2, d));
           float a = 1. - (1. - lit) * (1. - shade);
-          gl_FragColor = vec4(uPool * lit * (1. - shade) / max(a, .0001), a);`);
+          gl_FragColor = vec4((uPool * (1. - shade) + uDusk * shade) * lit / max(a, .0001), a);`);
     };
     const floor = new THREE.Mesh(new THREE.CircleGeometry(16, 96).rotateX(-Math.PI / 2), mat);
     floor.receiveShadow = true;
     floor.position.y = -0.002;
     this.scene.add(floor);
-
-    // The turntable is a ring of degree marks you can grab and flick.
-    const pts = [];
-    for (let i = 0; i < 180; i++) {
-      const a = (i / 180) * Math.PI * 2, l = i % 45 === 0 ? 0.075 : i % 5 === 0 ? 0.042 : 0.02;
-      pts.push(Math.sin(a) * 0.62, 0.001, Math.cos(a) * 0.62, Math.sin(a) * (0.62 + l), 0.001, Math.cos(a) * (0.62 + l));
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    this.ring = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.4, toneMapped: false }));
-    this.turntable.add(this.ring);
 
     this.beam = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 96, 1, true).translate(0, -0.5, 0), new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, side: THREE.BackSide, uniforms: { k: { value: 0.1 } },
@@ -127,19 +128,27 @@ export class Stage {
     panel(4, 2.4, 6, [4.5, 2, 7]);
     panel(6, 0.8, 9, [-2.6, 1, -8]);
     panel(0.05, 14, 14, [0, -7, 0]);
-    const pm = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pm.fromScene(room, 0.03).texture;
-    pm.dispose();
+    // The same room again for each colour of light, made the first time it is wanted.
+    const rooms = {}, plain = room.children.map((m) => m.material.color.clone());
+    this.room = (tint = '#ffffff') => {
+      if (rooms[tint]) return rooms[tint];
+      const by = new THREE.Color(tint), pm = new THREE.PMREMGenerator(this.renderer);
+      room.children.forEach((m, i) => m.material.color.copy(plain[i]).multiply(by));
+      rooms[tint] = pm.fromScene(room, 0.03).texture;
+      pm.dispose();
+      return rooms[tint];
+    };
   }
 
   setMood(name) {
-    const m = MOODS[name] || MOODS.studio;
-    this.floorUniforms.uPool.value.set(m.pool); this.floorUniforms.uShadow.value = m.shadow;
+    const m = MOODS[name] || MOODS.studio, tint = m.tint || {};
+    for (const k of ['key', 'rimL', 'rimR', 'fill']) this[k].color.set(tint[k] || '#ffffff');
+    this.scene.environment = this.room(tint.room);
+    this.floorUniforms.uPool.value.set(m.pool); this.floorUniforms.uShadow.value = m.shadow; this.floorUniforms.uDusk.value.set(m.dusk || '#000000');
     this.renderer.toneMappingExposure = m.exposure;
     this.scene.environmentIntensity = m.env;
     this.key.intensity = m.key; this.key.position.set(...m.keyPos); this.key.angle = m.angle;
     this.rimL.intensity = this.rimR.intensity = m.rim; this.fill.intensity = m.fill;
-    this.ring.material.color.set(m.ink);
     this.beam.visible = m.beam > 0; this.beam.material.uniforms.k.value = m.beam;
     const from = this.key.position, to = new THREE.Vector3(0, 0, 0), len = from.distanceTo(to) * 1.02;
     this.beam.position.copy(from);
@@ -198,21 +207,29 @@ export class Stage {
       this.dirty = true;
     }
     this.controls.update();
-    if (this.held === undefined && this.spin) { this.spin *= Math.exp(-0.55 * dt); if (Math.abs(this.spin) < 0.02) this.spin = 0; }
+    if (this.spin) { this.spin *= Math.exp(-0.55 * dt); if (Math.abs(this.spin) < 0.02) this.spin = 0; }
     if (this.spin) { this.turntable.rotation.y += this.spin * dt; this.dirty = true; }
     this.onstep?.(dt);
     if (!this.dirty) return;
     this.dirty = false;
+    this.camera.updateMatrixWorld();
+    this.onframe?.(); // lays out the lines, so it has to know where the camera is now
     this.renderer.render(this.scene, this.camera);
-    this.onframe?.();
   }
 
   /** A picture of the studio as it stands, on its plain backdrop. */
-  snapshot(back) {
+  snapshot({ back, sky }) {
+    this.leaders.mesh.visible = false; // the lines are for the page, not the picture
     this.renderer.render(this.scene, this.camera);
     const c = document.createElement('canvas'), g = c.getContext('2d');
     c.width = this.canvas.width; c.height = this.canvas.height;
-    g.fillStyle = back; g.fillRect(0, 0, c.width, c.height); g.drawImage(this.canvas, 0, 0);
+    g.fillStyle = back;
+    if (sky) {
+      const fade = g.createLinearGradient(0, 0, 0, c.height);
+      sky.forEach((s, i) => { const [colour, at] = s.split(' '); fade.addColorStop(at ? parseFloat(at) / 100 : i && 1, colour); });
+      g.fillStyle = fade;
+    }
+    g.fillRect(0, 0, c.width, c.height); g.drawImage(this.canvas, 0, 0);
     return new Promise((r) => c.toBlob(r, 'image/png'));
   }
 }

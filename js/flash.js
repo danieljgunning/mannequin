@@ -1,6 +1,8 @@
-// Tattoo artwork: a wall of flash designs drawn in code, plus lettering.
+// Tattoo artwork: the flash designs (drawn in sigils.js), lettering and uploads.
 // Every design is drawn on a 512 x 512 canvas in one ink colour (black here;
 // the tattoo material tints it).
+import { SIGILS, sigil } from './sigils.js';
+
 export const ART = 512;
 const TAU = Math.PI * 2;
 
@@ -42,6 +44,7 @@ const leaf = (g, x, y, a, l, w, vein = true) => {
   g.restore();
 };
 
+/** The first set, no longer on the wall. Looks saved with one still need it. */
 const DESIGNS = {
   fern: ['Fern sprig', (g) => {
     pen(g, 6);
@@ -215,16 +218,22 @@ const DESIGNS = {
   }],
 };
 
-export const FLASH = Object.fromEntries(Object.entries(DESIGNS).map(([id, [name]]) => [id, name]));
+export const FLASH = Object.fromEntries(Object.entries(SIGILS).map(([id, [name]]) => [id, name]));
 
-const cache = new Map();
-export function flashArt(id) {
-  if (!cache.has(id)) {
-    const c = blank();
-    (DESIGNS[id] || DESIGNS.fern)[1](c.getContext('2d'));
-    cache.set(id, c);
-  }
-  return cache.get(id);
+const cache = new Map(), FINE = 2; // drawn at twice the size, since some run the length of a back
+function drawn(id, size) {
+  if (SIGILS[id]) return sigil(id, size);
+  const c = blank(), g = c.getContext('2d'); c.width = c.height = size; g.scale(size / ART, size / ART); (DESIGNS[id] || DESIGNS.fern)[1](g);
+  return c;
+}
+/** A design's artwork. With `size`, a small one for a button. Each takes a moment to draw, so both are kept. */
+export function flashArt(id, size) {
+  const key = size ? `${id} ${size}` : id; if (cache.has(key)) return cache.get(key);
+  let c = size ? drawn(id, ART) : drawn(id, ART * FINE);
+  // Halved until it is near the size, or fine lines break up.
+  while (size && c.width > size) { const n = Math.max(size, c.width / 2), q = blank(); q.width = q.height = n; const g = q.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, n, n); c = q; }
+  cache.set(key, c);
+  return c;
 }
 
 export const LETTERING = {
